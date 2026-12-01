@@ -65,6 +65,7 @@ final class KeyboardPresentationModel: ObservableObject {
     @Published var needsGlobeKey: Bool = true
     @Published var coreError: Bool = false
     @Published var recentEmojis: [String] = []
+    @Published var enterLabel: String = ReturnKeyLabel.newline.rawValue
 
     let candidateBar = CandidateBarState()
 
@@ -125,6 +126,11 @@ final class KeyboardPresentationModel: ObservableObject {
         }
         let proxy = controller.textDocumentProxy
         let kind = Self.mapKeyboardType(proxy.keyboardType ?? .default)
+        let mappedReturn = Self.mapReturnKeyType(proxy.returnKeyType ?? .default)
+        let nextEnterLabel = adapter.isComposing ? "確定" : mappedReturn.rawValue
+        if enterLabel != nextEnterLabel {
+            enterLabel = nextEnterLabel
+        }
         let newPolicy = FieldPolicy.evaluate(
             isSecureTextEntry: proxy.isSecureTextEntry ?? false,
             keyboardKind: kind
@@ -353,6 +359,12 @@ final class KeyboardPresentationModel: ObservableObject {
                 }
                 originLetterLayout = desired
             }
+            if let proxy = hostController?.textDocumentProxy {
+                let nextEnter = adapter.isComposing ? "確定" : Self.mapReturnKeyType(proxy.returnKeyType ?? .default).rawValue
+                if enterLabel != nextEnter {
+                    enterLabel = nextEnter
+                }
+            }
             return consumed
         } catch {
             coreError = true
@@ -397,6 +409,25 @@ final class KeyboardPresentationModel: ObservableObject {
         defaults.set(next, forKey: Self.recentEmojiDefaultsKey)
     }
 
+    private static func mapReturnKeyType(_ uiType: UIReturnKeyType) -> ReturnKeyLabel {
+        switch uiType {
+        case .go:
+            return .go
+        case .search, .google, .yahoo:
+            return .search
+        case .send:
+            return .send
+        case .next:
+            return .next
+        case .done:
+            return .done
+        case .join, .route, .continue, .emergencyCall:
+            return .execute
+        default:
+            return .newline
+        }
+    }
+
     private static func mapKeyboardType(_ uiType: UIKeyboardType) -> InputKeyboardKind {
         switch uiType {
         case .emailAddress:
@@ -437,8 +468,6 @@ final class KeyboardPresentationModel: ObservableObject {
 }
 
 public final class KeyboardViewController: UIInputViewController {
-    private static let keyboardHeight: CGFloat = 256
-
     private let model = KeyboardPresentationModel()
     private var hostingController: UIHostingController<KeyboardRootView>?
     private var heightConstraint: NSLayoutConstraint?
@@ -447,7 +476,7 @@ public final class KeyboardViewController: UIInputViewController {
         super.viewDidLoad()
         model.attach(to: self)
 
-        let height = view.heightAnchor.constraint(equalToConstant: Self.keyboardHeight)
+        let height = view.heightAnchor.constraint(equalToConstant: Self.preferredHeight(for: view.bounds.size))
         height.priority = .defaultHigh
         height.isActive = true
         self.heightConstraint = height
@@ -467,6 +496,30 @@ public final class KeyboardViewController: UIInputViewController {
         ])
         hc.didMove(toParent: self)
         self.hostingController = hc
+    }
+
+    override public func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate { [weak self] _ in
+            guard let self else { return }
+            self.heightConstraint?.constant = Self.preferredHeight(for: size)
+            self.view.layoutIfNeeded()
+        }
+    }
+
+    override public func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        heightConstraint?.constant = Self.preferredHeight(for: view.bounds.size)
+    }
+
+    private static func preferredHeight(for size: CGSize) -> CGFloat {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            return 300
+        }
+        if size.width > 0 && size.height > 0 && size.width > size.height {
+            return 196
+        }
+        return 256
     }
 
     override public func viewWillDisappear(_ animated: Bool) {
@@ -519,7 +572,8 @@ struct KeyboardRootView: View {
                         spec: KeyLayouts.layout(
                             for: model.currentLayout,
                             needsGlobeKey: model.needsGlobeKey,
-                            originLetterLayout: model.originLetterLayout
+                            originLetterLayout: model.originLetterLayout,
+                            enterLabel: model.enterLabel
                         ),
                         shiftMode: model.shiftMode,
                         onAction: { model.performAction($0) },
@@ -680,14 +734,33 @@ private struct StandardKeyView: View {
 
     var body: some View {
         Button(action: onTap) {
-            KeyCapSurface(
-                label: displayLabel,
-                isSpecial: isSpecial,
-                highlighted: key.action == .shift && shiftMode != .off
-            )
+            Text(displayLabel)
+                .font(.system(size: displayLabel.count > 2 ? 14 : 18, weight: .regular))
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KeyCapButtonStyle(
+            isSpecial: isSpecial,
+            isActive: key.action == .shift && shiftMode != .off
+        ))
         .accessibilityLabel(key.accessibilityLabel)
+    }
+}
+
+/// 追加の @State を持たず configuration.isPressed だけで押下ハイライトを出す軽量 ButtonStyle。
+private struct KeyCapButtonStyle: ButtonStyle {
+    let isSpecial: Bool
+    let isActive: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill((configuration.isPressed || isActive)
+                        ? Color.accentColor.opacity(0.28)
+                        : (isSpecial ? Color(UIColor.systemGray3) : Color(UIColor.systemBackground)))
+                    .shadow(color: .black.opacity(0.18), radius: 0.5, x: 0, y: 1)
+            )
     }
 }
 

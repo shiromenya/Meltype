@@ -4,6 +4,7 @@
 import MeltypeCoreKit
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 @main
 struct MeltypeAppMain: App {
@@ -11,6 +12,27 @@ struct MeltypeAppMain: App {
         WindowGroup {
             MainSettingsView()
         }
+    }
+}
+
+struct UserDictDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.plainText] }
+    var text: String
+
+    init(text: String = "") {
+        self.text = text
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        guard let data = configuration.file.regularFileContents,
+              let content = String(data: data, encoding: .utf8) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        self.text = content
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: Data(text.utf8))
     }
 }
 
@@ -22,6 +44,7 @@ final class SettingsViewModel: ObservableObject {
     @Published var sampleText: String = ""
     @Published var words: [UserWordEntry] = []
     @Published var errorMessage: String?
+    @Published var statusMessage: String?
 
     private let dataDir: URL
     private let config: CoreConfig
@@ -70,6 +93,7 @@ final class SettingsViewModel: ObservableObject {
     }
 
     func addWord(reading: String, word: String) -> Bool {
+        statusMessage = nil
         let res = dictionaryClient.add(reading: reading, word: word)
         if let list = res.words {
             words = list
@@ -78,7 +102,18 @@ final class SettingsViewModel: ObservableObject {
         return res.error == nil
     }
 
+    func editWord(target: UserWordEntry, reading: String, word: String) -> Bool {
+        statusMessage = nil
+        let res = dictionaryClient.edit(target: target, reading: reading, word: word)
+        if let list = res.words {
+            words = list
+        }
+        errorMessage = res.error
+        return res.error == nil
+    }
+
     func removeWords(at offsets: IndexSet) {
+        statusMessage = nil
         for idx in offsets {
             guard idx < words.count else { continue }
             let res = dictionaryClient.remove(target: words[idx])
@@ -87,6 +122,39 @@ final class SettingsViewModel: ObservableObject {
             }
             errorMessage = res.error
         }
+    }
+
+    func exportDocument() -> UserDictDocument {
+        let header = "# Meltype ユーザー辞書: 1 行に「読み<Tab>単語」"
+        let lines = words.map { w in
+            if !w.category.isEmpty {
+                return "\(w.reading)\t\(w.word)\t\(w.pos)\t\(w.category)"
+            }
+            return w.pos == "名詞" ? "\(w.reading)\t\(w.word)" : "\(w.reading)\t\(w.word)\t\(w.pos)"
+        }
+        return UserDictDocument(text: ([header] + lines).joined(separator: "\n") + "\n")
+    }
+
+    func importUserDict(from url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+
+        guard let content = try? String(contentsOf: url, encoding: .utf8) else {
+            errorMessage = "UTF-8 のテキストファイルを読み込めませんでした。"
+            return
+        }
+        var added = 0
+        for rawLine in content.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty || line.hasPrefix("#") || line.hasPrefix("!") { continue }
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            guard fields.count >= 2 else { continue }
+            let res = dictionaryClient.add(reading: fields[0], word: fields[1])
+            if let list = res.words { words = list }
+            if res.error == nil { added += 1 }
+        }
+        errorMessage = nil
+        statusMessage = "\(added) 語を取り込みました。"
     }
 }
 
@@ -153,6 +221,12 @@ struct UserDictionaryView: View {
     @ObservedObject var model: SettingsViewModel
     @State private var readingInput: String = ""
     @State private var wordInput: String = ""
+    @State private var editingTarget: UserWordEntry?
+    @State private var editReading: String = ""
+    @State private var editWord: String = ""
+    @State private var showingImporter = false
+    @State private var showingExporter = false
+    @State private var exportDoc = UserDictDocument()
 
     var body: some View {
         List {
@@ -181,20 +255,42 @@ struct UserDictionaryView: View {
                         .font(.footnote)
                         .foregroundStyle(.red)
                 }
+                if let status = model.statusMessage {
+                    Text(status)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
 
-            Section("登録済みの単語") {
+            Section("ファイル連携 (userdict.txt)") {
+                Button("userdict.txt を取り込む") {
+                    showingImporter = true
+                }
+                Button("userdict.txt を書き出す") {
+                    exportDoc = model.exportDocument()
+                    showingExporter = true
+                }
+            }
+
+            Section("登録済みの単語 (タップで編集)") {
                 if model.words.isEmpty {
                     Text("登録されている単語はありません")
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(model.words) { item in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.word)
-                                .font(.body)
-                            Text(item.reading)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                        Button {
+                            editingTarget = item
+                            editReading = item.reading
+                            editWord = item.word
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.word)
+                                    .font(.body)
+                                    .foregroundStyle(.primary)
+                                Text(item.reading)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                     .onDelete(perform: model.removeWords)
@@ -204,6 +300,55 @@ struct UserDictionaryView: View {
         .navigationTitle("ユーザー辞書")
         .onAppear {
             model.reloadDictionary()
+        }
+        .fileImporter(
+            isPresented: $showingImporter,
+            allowedContentTypes: [.plainText]
+        ) { result in
+            if case .success(let url) = result {
+                model.importUserDict(from: url)
+            }
+        }
+        .fileExporter(
+            isPresented: $showingExporter,
+            document: exportDoc,
+            contentType: .plainText,
+            defaultFilename: "userdict.txt"
+        ) { result in
+            if case .failure(let error) = result {
+                model.errorMessage = error.localizedDescription
+            }
+        }
+        .sheet(item: $editingTarget) { target in
+            NavigationStack {
+                Form {
+                    TextField("読み (ローマ字可)", text: $editReading)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    if !editReading.isEmpty {
+                        Text("ひらがな: \(model.previewHiragana(editReading))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    TextField("単語", text: $editWord)
+                        .autocorrectionDisabled()
+                }
+                .navigationTitle("単語を編集")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("キャンセル") { editingTarget = nil }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("保存") {
+                            if model.editWord(target: target, reading: editReading, word: editWord) {
+                                editingTarget = nil
+                            }
+                        }
+                        .disabled(editReading.trimmingCharacters(in: .whitespaces).isEmpty
+                            || editWord.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+            }
         }
     }
 }

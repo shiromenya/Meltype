@@ -19,6 +19,12 @@ on:
       - 'src/Meltype.Core.Tests/**'
       - '.github/workflows/ios-preview.yml'
   workflow_dispatch:
+    inputs:
+      include_mozc:
+        description: 'Build Mozc mozc.data + iOS static bridge (slow, ~30-40 min on first run)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -63,6 +69,15 @@ jobs:
 
       - name: Build iOS NativeAOT XCFramework (ios-arm64 & iossimulator-arm64)
         run: bash ios/tools/build-meltype-native.sh --ios
+
+      - name: Optional Mozc iOS build (when include_mozc is true)
+        if: ${{ inputs.include_mozc == true }}
+        run: |
+          mkdir -p "$HOME/tools"
+          curl -fsSL --retry 3 -o "$HOME/tools/bazelisk" https://github.com/bazelbuild/bazelisk/releases/download/v1.29.0/bazelisk-darwin-arm64
+          echo "cee851f726789227d5561004e9904a52be45c3efb56f8b38b6993d6adbaa0409  $HOME/tools/bazelisk" | shasum -a 256 -c -
+          chmod +x "$HOME/tools/bazelisk"
+          BAZEL="$HOME/tools/bazelisk" bash ios/tools/build-mozc-ios.sh "$HOME/mozc-ios" "$HOME/bazel-cache-ios"
 
       - name: Generate Xcode project and build iOS Simulator app + keyboard extension
         run: |

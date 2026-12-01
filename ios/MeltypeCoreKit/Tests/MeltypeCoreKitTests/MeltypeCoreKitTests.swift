@@ -100,6 +100,9 @@ struct MeltypeCoreKitTests {
         let sym2 = KeyLayouts.symbols2(needsGlobeKey: false, origin: .qwerty)
         #expect(sym2.rows[2].contains(where: { $0.action == .switchLayout(.symbols) }))
         #expect(sym2.rows[3].first?.label == "ABC")
+
+        let searchRomaji = KeyLayouts.layout(for: .romaji, needsGlobeKey: false, enterLabel: ReturnKeyLabel.search.rawValue)
+        #expect(searchRomaji.rows[3].last?.label == "検索")
     }
 
     @Test("SpaceGestureTracker handles tap, long-press horizontal slide, and vertical swipe")

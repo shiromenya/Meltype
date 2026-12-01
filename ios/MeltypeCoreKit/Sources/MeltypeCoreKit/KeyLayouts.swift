@@ -91,17 +91,18 @@ public enum KeyLayouts {
     public static func layout(
         for id: LayoutId,
         needsGlobeKey: Bool,
-        originLetterLayout: LayoutId = .romaji
+        originLetterLayout: LayoutId = .romaji,
+        enterLabel: String? = nil
     ) -> KeyboardLayoutSpec {
         switch id {
         case .romaji:
-            return romaji(needsGlobeKey: needsGlobeKey)
+            return romaji(needsGlobeKey: needsGlobeKey, enterLabel: enterLabel ?? ReturnKeyLabel.newline.rawValue)
         case .qwerty:
-            return qwerty(needsGlobeKey: needsGlobeKey)
+            return qwerty(needsGlobeKey: needsGlobeKey, enterLabel: enterLabel ?? "return")
         case .symbols:
-            return symbols(needsGlobeKey: needsGlobeKey, origin: originLetterLayout)
+            return symbols(needsGlobeKey: needsGlobeKey, origin: originLetterLayout, enterLabel: enterLabel ?? ReturnKeyLabel.newline.rawValue)
         case .symbols2:
-            return symbols2(needsGlobeKey: needsGlobeKey, origin: originLetterLayout)
+            return symbols2(needsGlobeKey: needsGlobeKey, origin: originLetterLayout, enterLabel: enterLabel ?? ReturnKeyLabel.newline.rawValue)
         }
     }
 
@@ -123,7 +124,7 @@ public enum KeyLayouts {
         }
     }
 
-    public static func romaji(needsGlobeKey: Bool) -> KeyboardLayoutSpec {
+    public static func romaji(needsGlobeKey: Bool, enterLabel: String = "改行") -> KeyboardLayoutSpec {
         var bottom: [KeySpec] = [
             KeySpec(id: "sym", action: .switchLayout(.symbols), label: "?123", accessibilityLabel: "数字と記号", widthWeight: 1.35),
         ]
@@ -136,7 +137,7 @@ public enum KeyLayouts {
             KeySpec(id: "kuten_comma", action: .text("、"), label: "、", widthWeight: 0.95),
             KeySpec(id: "space", action: .space, label: "空白", accessibilityLabel: "空白", widthWeight: needsGlobeKey ? 2.65 : 3.7),
             KeySpec(id: "kuten_period", action: .text("。"), label: "。", widthWeight: 0.95),
-            KeySpec(id: "enter", action: .enter, label: "改行", accessibilityLabel: "確定", widthWeight: 1.85),
+            KeySpec(id: "enter", action: .enter, label: enterLabel, accessibilityLabel: enterLabel, widthWeight: 1.85),
         ])
 
         return KeyboardLayoutSpec(id: .romaji, rows: [
@@ -151,7 +152,7 @@ public enum KeyLayouts {
         ])
     }
 
-    public static func qwerty(needsGlobeKey: Bool) -> KeyboardLayoutSpec {
+    public static func qwerty(needsGlobeKey: Bool, enterLabel: String = "return") -> KeyboardLayoutSpec {
         var bottom: [KeySpec] = [
             KeySpec(id: "sym", action: .switchLayout(.symbols), label: "?123", accessibilityLabel: "数字と記号", widthWeight: 1.35),
         ]
@@ -164,7 +165,7 @@ public enum KeyLayouts {
             KeySpec(id: "comma", action: .text(","), label: ",", widthWeight: 0.95),
             KeySpec(id: "space", action: .space, label: "space", accessibilityLabel: "空白", widthWeight: needsGlobeKey ? 2.65 : 3.7),
             KeySpec(id: "period", action: .text("."), label: ".", widthWeight: 0.95),
-            KeySpec(id: "enter", action: .enter, label: "return", accessibilityLabel: "確定", widthWeight: 1.85),
+            KeySpec(id: "enter", action: .enter, label: enterLabel, accessibilityLabel: enterLabel, widthWeight: 1.85),
         ])
 
         return KeyboardLayoutSpec(id: .qwerty, rows: [
@@ -177,7 +178,7 @@ public enum KeyLayouts {
         ])
     }
 
-    public static func symbols(needsGlobeKey: Bool, origin: LayoutId) -> KeyboardLayoutSpec {
+    public static func symbols(needsGlobeKey: Bool, origin: LayoutId, enterLabel: String = "改行") -> KeyboardLayoutSpec {
         var bottom: [KeySpec] = [
             KeySpec(id: "back", action: .backToLetters, label: backLabel(for: origin), accessibilityLabel: "文字配列に戻る", widthWeight: 1.8),
         ]
@@ -186,7 +187,7 @@ public enum KeyLayouts {
         }
         bottom.append(contentsOf: [
             KeySpec(id: "space", action: .space, label: "空白", accessibilityLabel: "空白", widthWeight: needsGlobeKey ? 4.9 : 6.0),
-            KeySpec(id: "enter", action: .enter, label: "改行", accessibilityLabel: "確定", widthWeight: 2.2),
+            KeySpec(id: "enter", action: .enter, label: enterLabel, accessibilityLabel: enterLabel, widthWeight: 2.2),
         ])
 
         return KeyboardLayoutSpec(id: .symbols, rows: [
@@ -205,7 +206,7 @@ public enum KeyLayouts {
         ])
     }
 
-    public static func symbols2(needsGlobeKey: Bool, origin: LayoutId) -> KeyboardLayoutSpec {
+    public static func symbols2(needsGlobeKey: Bool, origin: LayoutId, enterLabel: String = "改行") -> KeyboardLayoutSpec {
         var bottom: [KeySpec] = [
             KeySpec(id: "back", action: .backToLetters, label: backLabel(for: origin), accessibilityLabel: "文字配列に戻る", widthWeight: 1.8),
         ]
@@ -214,7 +215,7 @@ public enum KeyLayouts {
         }
         bottom.append(contentsOf: [
             KeySpec(id: "space", action: .space, label: "空白", accessibilityLabel: "空白", widthWeight: needsGlobeKey ? 4.9 : 6.0),
-            KeySpec(id: "enter", action: .enter, label: "改行", accessibilityLabel: "確定", widthWeight: 2.2),
+            KeySpec(id: "enter", action: .enter, label: enterLabel, accessibilityLabel: enterLabel, widthWeight: 2.2),
         ])
 
         return KeyboardLayoutSpec(id: .symbols2, rows: [
