@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Meltype Contributors
 #
-# iOS 実験版の検証ワークフロー (macos-15):
-#   1. C# Core テスト (FrontProtocolTests の iOS プロトコル検査を含む)
-#   2. macOS ホスト向け NativeAOT ビルド + Swift Package 単体・E2E 結合テスト
-#   3. ios-arm64 / iossimulator-arm64 向け NativeAOT XCFramework ビルド
-#   4. XcodeGen + xcodebuild による MeltypeApp (.app) + MeltypeKeyboard (.appex) コンパイル検証
+# iOS 実験版の検証ワークフロー:
+#   - core-tests (ubuntu-latest): C# Core テスト (FrontProtocolTests の iOS 検査を含む)
+#   - ios-verify (macos-latest):
+#       1. macOS ホスト向け NativeAOT ビルド + Swift Package 単体・E2E 結合テスト
+#       2. ios-arm64 / iossimulator-arm64 向け NativeAOT XCFramework ビルド
+#       3. (任意) Mozc iOS ビルド
+#       4. XcodeGen + xcodebuild による MeltypeApp (.app) + MeltypeKeyboard (.appex) コンパイル検証
 name: iOS build & test preview
 
 on:
@@ -25,6 +27,15 @@ on:
         required: false
         default: false
         type: boolean
+      runner:
+        description: 'macOS runner label for iOS build'
+        required: false
+        default: 'macos-latest'
+        type: choice
+        options:
+          - macos-latest
+          - macos-15
+          - macos-14
 
 permissions:
   contents: read
@@ -38,8 +49,23 @@ defaults:
     shell: bash
 
 jobs:
+  core-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run shared Core & FrontProtocolTests
+        run: dotnet run --project src/Meltype.Core.Tests/Meltype.Core.Tests.csproj -c Release
+
   ios-verify:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,9 +82,6 @@ jobs:
           xcodebuild -version
           swift --version
           dotnet --version
-
-      - name: Run shared Core & FrontProtocolTests
-        run: dotnet run --project src/Meltype.Core.Tests/Meltype.Core.Tests.csproj -c Release
 
       - name: Build host MeltypeNative dylib & run Swift E2E tests
         run: |
