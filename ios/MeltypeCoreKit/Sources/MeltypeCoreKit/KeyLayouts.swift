@@ -24,6 +24,7 @@ public enum KeyAction: Sendable, Equatable {
     case toggleLanguage
     case emoji
     case nextInputMode // iOS 地球儀キー (advanceToNextInputMode)
+    case dismissKeyboard // iPad 用キーボード収納キー (dismissKeyboard)
 }
 
 public struct KeySpec: Sendable, Equatable, Identifiable {
@@ -92,17 +93,18 @@ public enum KeyLayouts {
         for id: LayoutId,
         needsGlobeKey: Bool,
         originLetterLayout: LayoutId = .romaji,
-        enterLabel: String? = nil
+        enterLabel: String? = nil,
+        includeDismissKey: Bool = false
     ) -> KeyboardLayoutSpec {
         switch id {
         case .romaji:
-            return romaji(needsGlobeKey: needsGlobeKey, enterLabel: enterLabel ?? ReturnKeyLabel.newline.rawValue)
+            return romaji(needsGlobeKey: needsGlobeKey, enterLabel: enterLabel ?? ReturnKeyLabel.newline.rawValue, includeDismissKey: includeDismissKey)
         case .qwerty:
-            return qwerty(needsGlobeKey: needsGlobeKey, enterLabel: enterLabel ?? "return")
+            return qwerty(needsGlobeKey: needsGlobeKey, enterLabel: enterLabel ?? "return", includeDismissKey: includeDismissKey)
         case .symbols:
-            return symbols(needsGlobeKey: needsGlobeKey, origin: originLetterLayout, enterLabel: enterLabel ?? ReturnKeyLabel.newline.rawValue)
+            return symbols(needsGlobeKey: needsGlobeKey, origin: originLetterLayout, enterLabel: enterLabel ?? ReturnKeyLabel.newline.rawValue, includeDismissKey: includeDismissKey)
         case .symbols2:
-            return symbols2(needsGlobeKey: needsGlobeKey, origin: originLetterLayout, enterLabel: enterLabel ?? ReturnKeyLabel.newline.rawValue)
+            return symbols2(needsGlobeKey: needsGlobeKey, origin: originLetterLayout, enterLabel: enterLabel ?? ReturnKeyLabel.newline.rawValue, includeDismissKey: includeDismissKey)
         }
     }
 
@@ -124,7 +126,13 @@ public enum KeyLayouts {
         }
     }
 
-    public static func romaji(needsGlobeKey: Bool, enterLabel: String = "改行") -> KeyboardLayoutSpec {
+    private static func appendDismissIfNeeded(_ bottom: inout [KeySpec], include: Bool) {
+        if include {
+            bottom.append(KeySpec(id: "dismiss", action: .dismissKeyboard, label: "⌨", accessibilityLabel: "キーボードを閉じる", widthWeight: 1.05))
+        }
+    }
+
+    public static func romaji(needsGlobeKey: Bool, enterLabel: String = "改行", includeDismissKey: Bool = false) -> KeyboardLayoutSpec {
         var bottom: [KeySpec] = [
             KeySpec(id: "sym", action: .switchLayout(.symbols), label: "?123", accessibilityLabel: "数字と記号", widthWeight: 1.35),
         ]
@@ -139,6 +147,7 @@ public enum KeyLayouts {
             KeySpec(id: "kuten_period", action: .text("。"), label: "。", widthWeight: 0.95),
             KeySpec(id: "enter", action: .enter, label: enterLabel, accessibilityLabel: enterLabel, widthWeight: 1.85),
         ])
+        appendDismissIfNeeded(&bottom, include: includeDismissKey)
 
         return KeyboardLayoutSpec(id: .romaji, rows: [
             romajiLetters("qwertyuiop", row: 0),
@@ -152,7 +161,7 @@ public enum KeyLayouts {
         ])
     }
 
-    public static func qwerty(needsGlobeKey: Bool, enterLabel: String = "return") -> KeyboardLayoutSpec {
+    public static func qwerty(needsGlobeKey: Bool, enterLabel: String = "return", includeDismissKey: Bool = false) -> KeyboardLayoutSpec {
         var bottom: [KeySpec] = [
             KeySpec(id: "sym", action: .switchLayout(.symbols), label: "?123", accessibilityLabel: "数字と記号", widthWeight: 1.35),
         ]
@@ -167,6 +176,7 @@ public enum KeyLayouts {
             KeySpec(id: "period", action: .text("."), label: ".", widthWeight: 0.95),
             KeySpec(id: "enter", action: .enter, label: enterLabel, accessibilityLabel: enterLabel, widthWeight: 1.85),
         ])
+        appendDismissIfNeeded(&bottom, include: includeDismissKey)
 
         return KeyboardLayoutSpec(id: .qwerty, rows: [
             textKeys("qwertyuiop", row: 0),
@@ -178,7 +188,7 @@ public enum KeyLayouts {
         ])
     }
 
-    public static func symbols(needsGlobeKey: Bool, origin: LayoutId, enterLabel: String = "改行") -> KeyboardLayoutSpec {
+    public static func symbols(needsGlobeKey: Bool, origin: LayoutId, enterLabel: String = "改行", includeDismissKey: Bool = false) -> KeyboardLayoutSpec {
         var bottom: [KeySpec] = [
             KeySpec(id: "back", action: .backToLetters, label: backLabel(for: origin), accessibilityLabel: "文字配列に戻る", widthWeight: 1.8),
         ]
@@ -189,6 +199,7 @@ public enum KeyLayouts {
             KeySpec(id: "space", action: .space, label: "空白", accessibilityLabel: "空白", widthWeight: needsGlobeKey ? 4.9 : 6.0),
             KeySpec(id: "enter", action: .enter, label: enterLabel, accessibilityLabel: enterLabel, widthWeight: 2.2),
         ])
+        appendDismissIfNeeded(&bottom, include: includeDismissKey)
 
         return KeyboardLayoutSpec(id: .symbols, rows: [
             textKeys("1234567890", row: 0),
@@ -206,7 +217,7 @@ public enum KeyLayouts {
         ])
     }
 
-    public static func symbols2(needsGlobeKey: Bool, origin: LayoutId, enterLabel: String = "改行") -> KeyboardLayoutSpec {
+    public static func symbols2(needsGlobeKey: Bool, origin: LayoutId, enterLabel: String = "改行", includeDismissKey: Bool = false) -> KeyboardLayoutSpec {
         var bottom: [KeySpec] = [
             KeySpec(id: "back", action: .backToLetters, label: backLabel(for: origin), accessibilityLabel: "文字配列に戻る", widthWeight: 1.8),
         ]
@@ -217,6 +228,7 @@ public enum KeyLayouts {
             KeySpec(id: "space", action: .space, label: "空白", accessibilityLabel: "空白", widthWeight: needsGlobeKey ? 4.9 : 6.0),
             KeySpec(id: "enter", action: .enter, label: enterLabel, accessibilityLabel: enterLabel, widthWeight: 2.2),
         ])
+        appendDismissIfNeeded(&bottom, include: includeDismissKey)
 
         return KeyboardLayoutSpec(id: .symbols2, rows: [
             textKeys("[]{}#%^*+=", row: 0),

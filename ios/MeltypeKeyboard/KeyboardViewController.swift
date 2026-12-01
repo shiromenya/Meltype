@@ -63,6 +63,7 @@ final class KeyboardPresentationModel: ObservableObject {
     @Published var shiftMode: ShiftMode = .off
     @Published var showingEmoji: Bool = false
     @Published var needsGlobeKey: Bool = true
+    @Published var showDismissKey: Bool = false
     @Published var coreError: Bool = false
     @Published var recentEmojis: [String] = []
     @Published var enterLabel: String = ReturnKeyLabel.newline.rawValue
@@ -173,6 +174,9 @@ final class KeyboardPresentationModel: ObservableObject {
         switch action {
         case .nextInputMode:
             hostController?.advanceToNextInputMode()
+
+        case .dismissKeyboard:
+            hostController?.dismissKeyboard()
 
         case .switchLayout(let target):
             if currentLayout == .romaji || currentLayout == .qwerty {
@@ -484,6 +488,7 @@ public final class KeyboardViewController: UIInputViewController {
         height.priority = .defaultHigh
         height.isActive = true
         self.heightConstraint = height
+        updatePadLayoutFlags(for: view.bounds.size)
 
         let rootView = KeyboardRootView(model: model, candidateBar: model.candidateBar)
         let hc = UIHostingController(rootView: rootView)
@@ -507,17 +512,42 @@ public final class KeyboardViewController: UIInputViewController {
         coordinator.animate { [weak self] _ in
             guard let self else { return }
             self.heightConstraint?.constant = Self.preferredHeight(for: size)
+            self.updatePadLayoutFlags(for: size)
             self.view.layoutIfNeeded()
         }
+    }
+
+    override public func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let size = view.bounds.size
+        let targetHeight = Self.preferredHeight(for: size)
+        if heightConstraint?.constant != targetHeight {
+            heightConstraint?.constant = targetHeight
+        }
+        updatePadLayoutFlags(for: size)
     }
 
     override public func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         heightConstraint?.constant = Self.preferredHeight(for: view.bounds.size)
+        updatePadLayoutFlags(for: view.bounds.size)
+    }
+
+    private func updatePadLayoutFlags(for size: CGSize) {
+        let isPadFull = Self.isPadFullWidth(for: size)
+        if model.showDismissKey != isPadFull {
+            model.showDismissKey = isPadFull
+        }
+    }
+
+    private static func isPadFullWidth(for size: CGSize) -> Bool {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return false }
+        // iPad のフローティングキーボード (幅約 320pt) では iPhone 相当のコンパクト構成にする
+        return size.width == 0 || size.width >= 500
     }
 
     private static func preferredHeight(for size: CGSize) -> CGFloat {
-        if UIDevice.current.userInterfaceIdiom == .pad {
+        if isPadFullWidth(for: size) {
             return 300
         }
         if size.width > 0 && size.height > 0 && size.width > size.height {
@@ -582,7 +612,8 @@ struct KeyboardRootView: View {
                             for: model.currentLayout,
                             needsGlobeKey: model.needsGlobeKey,
                             originLetterLayout: model.originLetterLayout,
-                            enterLabel: model.enterLabel
+                            enterLabel: model.enterLabel,
+                            includeDismissKey: model.showDismissKey
                         ),
                         shiftMode: model.shiftMode,
                         onAction: { model.performAction($0) },

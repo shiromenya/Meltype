@@ -103,6 +103,9 @@ struct MeltypeCoreKitTests {
 
         let searchRomaji = KeyLayouts.layout(for: .romaji, needsGlobeKey: false, enterLabel: ReturnKeyLabel.search.rawValue)
         #expect(searchRomaji.rows[3].last?.label == "検索")
+
+        let ipadRomaji = KeyLayouts.layout(for: .romaji, needsGlobeKey: true, includeDismissKey: true)
+        #expect(ipadRomaji.rows[3].last?.action == .dismissKeyboard)
     }
 
     @Test("SpaceGestureTracker handles tap, long-press horizontal slide, and vertical swipe")
