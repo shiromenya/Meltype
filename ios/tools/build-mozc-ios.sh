@@ -48,12 +48,7 @@ if [[ -f "$ROOT/native/mozc/bazel-downloader.cfg" ]]; then
 fi
 [[ -n "$CACHE" ]] && COMMON_OPTS+=("--disk_cache=$CACHE")
 
-echo "== 1/3 Building mozc.data =="
-"$BAZEL_BIN" build --config oss_macos "${COMMON_OPTS[@]}" //data_manager/oss:mozc.data
-DATA_FILE="$("$BAZEL_BIN" cquery --config oss_macos "${COMMON_OPTS[@]}" //data_manager/oss:mozc.data --output=files | tail -n 1)"
-cp -f "$DATA_FILE" "$OUT/mozc.data"
-
-echo "== 2/3 Building meltype_mozc_ios (iOS $IOS_CPU) =="
+echo "== 1/3 Building meltype_mozc_ios (iOS $IOS_CPU) =="
 IOS_OPTS=(
   --noenable_platform_specific_config
   --config=macos_env
@@ -64,7 +59,7 @@ IOS_OPTS=(
 )
 "$BAZEL_BIN" build "${IOS_OPTS[@]}" //converter:meltype_mozc_ios
 
-echo "== 3/3 Merging transitive static archives into libMeltypeMozc.a =="
+echo "== 2/3 Merging transitive static archives into libMeltypeMozc.a =="
 ARCHIVE_LIST="$(mktemp)"
 trap 'rm -f "$ARCHIVE_LIST"' EXIT
 "$BAZEL_BIN" cquery "${IOS_OPTS[@]}" \
@@ -77,6 +72,11 @@ if [[ ! -s "$ARCHIVE_LIST" ]]; then
 fi
 
 libtool -static -o "$OUT/libMeltypeMozc.a" -filelist "$ARCHIVE_LIST"
+
+echo "== 3/3 Building mozc.data =="
+"$BAZEL_BIN" build --config oss_macos "${COMMON_OPTS[@]}" //data_manager/oss:mozc.data
+DATA_FILE="$("$BAZEL_BIN" cquery --config oss_macos "${COMMON_OPTS[@]}" //data_manager/oss:mozc.data --output=files | tail -n 1)"
+cp -f "$DATA_FILE" "$OUT/mozc.data"
 
 cp -f "$MOZC_DIR/LICENSE" "$OUT/MOZC-LICENSE.txt"
 cp -f data/installer/credits_en.html "$OUT/MOZC-CREDITS.html"

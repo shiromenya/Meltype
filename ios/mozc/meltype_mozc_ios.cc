@@ -18,7 +18,6 @@
 #include "absl/status/status.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
-#include "base/init_mozc.h"
 #include "base/system_util.h"
 #include "composer/composer.h"
 #include "config/config_handler.h"
@@ -175,16 +174,6 @@ extern "C" int32_t meltype_mozc_ios_init(const char* mozc_data_path,
   if (!mozc_data_path || mozc_data_path[0] == '\0') return 0;
   std::lock_guard<std::mutex> lock(g_mutex);
   if (g_helper) return 1;
-
-  static bool s_mozc_inited = false;
-  if (!s_mozc_inited) {
-    char prog[] = "meltype_ios";
-    char* argv_arr[] = {prog, nullptr};
-    int argc = 1;
-    char** argv = argv_arr;
-    mozc::InitMozc(prog, &argc, &argv);
-    s_mozc_inited = true;
-  }
 
   if (user_profile_dir && user_profile_dir[0] != '\0') {
     mozc::SystemUtil::SetUserProfileDirectory(user_profile_dir);
