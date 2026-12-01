@@ -69,7 +69,8 @@ struct MeltypeCoreSmokeRunner {
 
         let proxy = SmokeTextProxy()
         let adapter = CoreInputAdapter()
-        for scalar in "konnichiha".unicodeScalars {
+        // nn -> ん, ni -> に なので「こんにちは」は konnnichiha
+        for scalar in "konnnichiha".unicodeScalars {
             let facts = adapter.fieldFacts(from: proxy)
             let event = ImeEventFactory.characterKey(scalar, shift: false, field: facts)
             guard let reply = session.handle(eventJSON: event) else {
