@@ -35,6 +35,16 @@ mkdir -p "$OUT"
 DICT_RULES="$SRC/dictionary/BUILD.bazel"
 perl -0pi -e 's/(textual_hdrs = \[":pos_map"\],\n( *)visibility = \[\n)(?!\2    "\/\/converter:__pkg__",)/$1$2    "\/\/converter:__pkg__",\n/' "$DICT_RULES"
 
+# Mozc の iOS (TARGET=ios) ビルドで抜けている 2 か所を補正:
+# 1) base/BUILD.bazel の mozc_version_txt に ios = ["--target_platform=iOS"] を追加
+# 2) ルート BUILD.bazel の :macro に "MOZC_BUILD" を追加 (mac_util.mm の Unknown branding 回避)
+git -C "$MOZC_DIR" checkout -q HEAD -- src/base/BUILD.bazel src/BUILD.bazel
+perl -0pi -e 's/(macos = \["--target_platform=Mac"\],)/ios = ["--target_platform=iOS"],\n               $1/' "$SRC/base/BUILD.bazel"
+grep -q 'target_platform=iOS' "$SRC/base/BUILD.bazel" || { echo "Failed to patch base/BUILD.bazel" >&2; exit 1; }
+
+perl -0pi -e 's/(ios = \[\n *"MOZC_USE_MOZC_TESTING",\n)/$1            "MOZC_BUILD",\n/' "$SRC/BUILD.bazel"
+perl -0ne 'exit(/ios = \[\s*"MOZC_USE_MOZC_TESTING",\s*"MOZC_BUILD",/ ? 0 : 1)' "$SRC/BUILD.bazel" || { echo "Failed to patch root BUILD.bazel" >&2; exit 1; }
+
 cp "$HERE/mozc/meltype_mozc_ios.cc" "$SRC/converter/"
 git -C "$MOZC_DIR" checkout -q HEAD -- src/converter/BUILD.bazel
 printf '\n%s\n' "$(cat "$HERE/mozc/BUILD.fragment")" >> "$SRC/converter/BUILD.bazel"
