@@ -2,16 +2,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Meltype Contributors
 #
-# Builds Mozc dictionary (mozc.data) and the in-process iOS C bridge library
-# from the pinned MOZC_COMMIT on macOS + Xcode.
-#   Usage: BAZEL=/path/to/bazelisk bash ios/tools/build-mozc-ios.sh [mozc_dir] [bazel_cache]
+# Builds Mozc dictionary (mozc.data) and a single combined static library
+# (libMeltypeMozc.a) for iOS from the pinned MOZC_COMMIT on macOS + Xcode.
+# Outputs are placed in ios/MozcResources/ for use with ios/project.mozc.yml.
+#
+#   Usage: BAZEL=/path/to/bazelisk bash ios/tools/build-mozc-ios.sh [mozc_dir] [bazel_cache] [ios_cpu]
+#   ios_cpu: arm64 (default, device) or sim_arm64 (simulator)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MOZC_DIR="${1:-$HOME/mozc-ios}"
 CACHE="${2:-}"
+IOS_CPU="${3:-arm64}"
 COMMIT="$(tr -d '[:space:]' < "$HERE/mozc/MOZC_COMMIT")"
-OUT="$HERE/build/mozc"
+OUT="$HERE/MozcResources"
 BAZEL_BIN="${BAZEL:-bazel}"
 
 if [[ ! -d "$MOZC_DIR/.git" ]]; then
@@ -40,14 +44,30 @@ python3 build_tools/update_deps.py
 COMMON_OPTS=(--config release_build)
 [[ -n "$CACHE" ]] && COMMON_OPTS+=("--disk_cache=$CACHE")
 
-echo "== 1/2 Building mozc.data =="
+echo "== 1/3 Building mozc.data =="
 "$BAZEL_BIN" build --config oss_macos "${COMMON_OPTS[@]}" //data_manager/oss:mozc.data
 DATA_FILE="$("$BAZEL_BIN" cquery --config oss_macos "${COMMON_OPTS[@]}" //data_manager/oss:mozc.data --output=files | tail -n 1)"
 cp -f "$DATA_FILE" "$OUT/mozc.data"
 
-echo "== 2/2 Building meltype_mozc_ios (iOS arm64) =="
-"$BAZEL_BIN" build --config oss_ios --ios_minimum_os=16.0 "${COMMON_OPTS[@]}" //converter:meltype_mozc_ios
+echo "== 2/3 Building meltype_mozc_ios (iOS $IOS_CPU) =="
+IOS_OPTS=(--config oss_ios --ios_minimum_os=16.0 --ios_multi_cpus="$IOS_CPU" "${COMMON_OPTS[@]}")
+"$BAZEL_BIN" build "${IOS_OPTS[@]}" //converter:meltype_mozc_ios
+
+echo "== 3/3 Merging transitive static archives into libMeltypeMozc.a =="
+ARCHIVE_LIST="$(mktemp)"
+trap 'rm -f "$ARCHIVE_LIST"' EXIT
+"$BAZEL_BIN" cquery "${IOS_OPTS[@]}" \
+  'deps(//converter:meltype_mozc_ios)' --output=files \
+  | grep '\.a$' | sort -u > "$ARCHIVE_LIST"
+
+if [[ ! -s "$ARCHIVE_LIST" ]]; then
+  echo "No static archives found for //converter:meltype_mozc_ios" >&2
+  exit 1
+fi
+
+libtool -static -o "$OUT/libMeltypeMozc.a" -filelist "$ARCHIVE_LIST"
 
 cp -f "$MOZC_DIR/LICENSE" "$OUT/MOZC-LICENSE.txt"
 cp -f data/installer/credits_en.html "$OUT/MOZC-CREDITS.html"
-echo "Built Mozc artifacts in $OUT"
+ls -lh "$OUT/mozc.data" "$OUT/libMeltypeMozc.a"
+echo "Built Mozc iOS artifacts in $OUT"

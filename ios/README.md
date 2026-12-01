@@ -50,3 +50,18 @@ xcodebuild -project Meltype.xcodeproj \
   CODE_SIGNING_ALLOWED=NO \
   build
 ```
+
+### 3. ローカル Mozc（漢字変換）同梱ビルド
+
+```bash
+# 1. mozc.data と libMeltypeMozc.a を ios/MozcResources/ に生成
+BAZEL=/path/to/bazelisk bash ios/tools/build-mozc-ios.sh
+
+# 2. Mozc 同梱用の XcodeGen 定義でプロジェクトを生成
+cd ios && xcodegen generate --spec project.mozc.yml
+```
+
+### 4. 実機テスト（未署名 `.ipa`）
+
+GitHub Actions（`iOS build & test preview`）の Artifact `meltype-ios-preview` には、実機向け未署名 `.ipa`（`Meltype-ios-unsigned.ipa`、手動実行で `include_mozc: true` 指定時は `Meltype-ios-mozc-unsigned.ipa`）が含まれます。Xcode または Sideloadly / AltStore 等で自分の開発用証明書（Apple ID）で再署名すると iPhone 実機へインストールして動作確認できます。
+

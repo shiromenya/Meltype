@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Meltype Contributors
+#
+# XcodeGen specification with local Mozc (mozc.data + libMeltypeMozc.a) bundled.
+# Run `bash ios/tools/build-mozc-ios.sh` first so ios/MozcResources/ is populated,
+# then generate Meltype.xcodeproj with:
+#   cd ios && xcodegen generate --spec project.mozc.yml
+
+include:
+  - path: project.yml
+
+targets:
+  MeltypeKeyboard:
+    sources:
+      - path: MeltypeKeyboard
+        excludes:
+          - Info.plist
+          - "*.entitlements"
+      - path: MozcResources/mozc.data
+        buildPhase: resources
+      - path: MozcResources/MOZC-LICENSE.txt
+        buildPhase: resources
+      - path: MozcResources/MOZC-CREDITS.html
+        buildPhase: resources
+    settings:
+      base:
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-force_load"
+          - "$(PROJECT_DIR)/MozcResources/libMeltypeMozc.a"
+          - "-lc++"
+          - "-lz"

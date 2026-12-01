@@ -1,5 +1,6 @@
 build/
 Frameworks/
+MozcResources/
 *.xcodeproj
 *.xcworkspace
 MeltypeCoreKit/.build/
