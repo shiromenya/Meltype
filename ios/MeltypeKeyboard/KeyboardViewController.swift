@@ -47,18 +47,26 @@ private final class UITextDocumentProxyWrapper: TextDocumentProxyControlling {
     }
 }
 
+/// 候補バー専用の状態。候補更新時にキーボード本体の 35 キーを再描画させないために分離する。
+@MainActor
+final class CandidateBarState: ObservableObject {
+    @Published var candidates: [CandidateChoice] = []
+    @Published var selectedIndex: Int?
+    @Published var isJapaneseMode: Bool = true
+}
+
+/// キーボード配列・表示モードの状態。レイアウトや Shift が変わったときだけ更新する。
 @MainActor
 final class KeyboardPresentationModel: ObservableObject {
     @Published var currentLayout: LayoutId = .romaji
     @Published var originLetterLayout: LayoutId = .romaji
     @Published var shiftMode: ShiftMode = .off
     @Published var showingEmoji: Bool = false
-    @Published var candidates: [CandidateChoice] = []
-    @Published var selectedCandidateIndex: Int?
-    @Published var isJapaneseMode: Bool = true
     @Published var needsGlobeKey: Bool = true
     @Published var coreError: Bool = false
     @Published var recentEmojis: [String] = []
+
+    let candidateBar = CandidateBarState()
 
     weak var hostController: KeyboardViewController?
     private let adapter = CoreInputAdapter()
@@ -66,8 +74,7 @@ final class KeyboardPresentationModel: ObservableObject {
     private var proxyWrapper: UITextDocumentProxyWrapper?
     private var fieldPolicy = FieldPolicy(traits: [], startsOnSymbols: false)
     private var lastShiftTapTime: TimeInterval = 0
-    private var isApplyingInternalEdit = false
-    private let feedback = UIImpactFeedbackGenerator(style: .light)
+    private var feedbackGenerator: UIImpactFeedbackGenerator?
 
     private static let recentEmojiDefaultsKey = "ios.recentEmojis"
 
@@ -75,6 +82,9 @@ final class KeyboardPresentationModel: ObservableObject {
         self.hostController = controller
         self.proxyWrapper = UITextDocumentProxyWrapper(controller: controller)
         self.needsGlobeKey = controller.needsInputModeSwitchKey
+        adapter.clear()
+        candidateBar.candidates = []
+        candidateBar.selectedIndex = nil
 
         let hasFullAccess = controller.hasFullAccess
         let dataDir = CoreConfig.resolveDataDirectory(hasFullAccess: hasFullAccess)
@@ -103,7 +113,16 @@ final class KeyboardPresentationModel: ObservableObject {
 
     func refreshFieldTraitsAndFocus(entered: Bool) {
         guard let controller = hostController else { return }
-        needsGlobeKey = controller.needsInputModeSwitchKey
+
+        // 自分の setMarkedText / insertText / deleteBackward 直後に非同期で飛ぶ textDidChange を無視する
+        if !entered && adapter.consumeOwnTextChange(from: proxyWrapper) {
+            return
+        }
+
+        let nextGlobe = controller.needsInputModeSwitchKey
+        if needsGlobeKey != nextGlobe {
+            needsGlobeKey = nextGlobe
+        }
         let proxy = controller.textDocumentProxy
         let kind = Self.mapKeyboardType(proxy.keyboardType ?? .default)
         let newPolicy = FieldPolicy.evaluate(
@@ -113,15 +132,15 @@ final class KeyboardPresentationModel: ObservableObject {
         fieldPolicy = newPolicy
 
         if newPolicy.startsOnSymbols {
-            currentLayout = .symbols
+            if currentLayout != .symbols { currentLayout = .symbols }
         } else if newPolicy.isPassthrough {
-            currentLayout = .qwerty
+            if currentLayout != .qwerty { currentLayout = .qwerty }
             originLetterLayout = .qwerty
         } else if entered && (currentLayout == .symbols || currentLayout == .symbols2) {
             currentLayout = originLetterLayout
         }
 
-        guard let session, !isApplyingInternalEdit else { return }
+        guard let session else { return }
         let facts = currentFacts()
         let event = entered
             ? ImeEventFactory.focusEntered(field: facts)
@@ -159,10 +178,10 @@ final class KeyboardPresentationModel: ObservableObject {
             toggleLanguageMode()
 
         case .romaji(let ch):
-            handleCharacterInput(String(ch), viaCoreIfPossible: true)
+            handleCharacterInput(String(ch), applyShift: true)
 
         case .text(let str):
-            handleCharacterInput(str, viaCoreIfPossible: currentLayout == .romaji)
+            handleCharacterInput(str, applyShift: currentLayout == .qwerty)
 
         case .space:
             handleSpaceTap()
@@ -186,6 +205,7 @@ final class KeyboardPresentationModel: ObservableObject {
         triggerHapticIfEnabled()
         commitPendingCompositionIfNeeded()
         proxyWrapper?.insertText(emoji)
+        adapter.recordOwnEdit(from: proxyWrapper)
         if fieldPolicy.recordsEmoji {
             recordRecentEmoji(emoji)
         }
@@ -203,6 +223,7 @@ final class KeyboardPresentationModel: ObservableObject {
             }
         } else {
             proxyWrapper?.adjustTextPosition(byCharacterOffset: steps)
+            adapter.recordOwnEdit(from: proxyWrapper)
         }
     }
 
@@ -211,72 +232,79 @@ final class KeyboardPresentationModel: ObservableObject {
         if fieldPolicy.isPassthrough {
             currentLayout = .qwerty
             originLetterLayout = .qwerty
-            isJapaneseMode = false
+            candidateBar.isJapaneseMode = false
             return
         }
         if let session {
             let event = ImeEventFactory.modeToggleRequested(field: currentFacts())
             sendToCore(session: session, eventJSON: event)
         } else {
-            isJapaneseMode.toggle()
+            candidateBar.isJapaneseMode.toggle()
         }
-        let target: LayoutId = isJapaneseMode ? .romaji : .qwerty
+        let target: LayoutId = candidateBar.isJapaneseMode ? .romaji : .qwerty
         currentLayout = target
         originLetterLayout = target
     }
 
-    private func handleCharacterInput(_ raw: String, viaCoreIfPossible: Bool) {
-        let text = shiftMode.isUppercase ? raw.uppercased() : raw
-        let wasUppercase = shiftMode.isUppercase
-        shiftMode.consumeAfterCharacter()
+    /// 本家 Android 版 (KeyboardService.kt) と同様に、通常入力欄は英字・記号・2 文字キーも含めて 1 スカラーずつ Core に渡す。
+    private func handleCharacterInput(_ raw: String, applyShift: Bool) {
+        let wasUppercase = applyShift && shiftMode.isUppercase
+        let text = wasUppercase ? raw.uppercased() : raw
+        if applyShift {
+            shiftMode.consumeAfterCharacter()
+        }
 
-        if !fieldPolicy.isPassthrough, viaCoreIfPossible, let session,
-           text.unicodeScalars.count == 1, let scalar = text.unicodeScalars.first {
-            let event = ImeEventFactory.characterKey(scalar, shift: wasUppercase, field: currentFacts())
-            sendToCore(session: session, eventJSON: event)
+        if !fieldPolicy.isPassthrough, let session {
+            for scalar in text.unicodeScalars {
+                let event = ImeEventFactory.characterKey(scalar, shift: wasUppercase, field: currentFacts())
+                let consumed = sendToCore(session: session, eventJSON: event)
+                if coreError { return }
+                if !consumed {
+                    proxyWrapper?.insertText(String(scalar))
+                    adapter.recordOwnEdit(from: proxyWrapper)
+                }
+            }
             return
         }
 
         commitPendingCompositionIfNeeded()
-        isApplyingInternalEdit = true
         proxyWrapper?.insertText(text)
-        isApplyingInternalEdit = false
+        adapter.recordOwnEdit(from: proxyWrapper)
     }
 
+    /// 本家 Android 版と同じく、空白は characterKey(' ') として Core に送る (全角スペース設定・変換開始に対応)。
     private func handleSpaceTap() {
         if !fieldPolicy.isPassthrough, let session {
-            let event = ImeEventFactory.virtualKey(ImeEventFactory.vkSpace, field: currentFacts())
+            let event = ImeEventFactory.characterKey(" ", shift: false, field: currentFacts())
             if sendToCore(session: session, eventJSON: event) {
                 return
             }
         }
-        isApplyingInternalEdit = true
         proxyWrapper?.insertText(" ")
-        isApplyingInternalEdit = false
+        adapter.recordOwnEdit(from: proxyWrapper)
     }
 
+    /// 未確定がなくてもまず Core に vkBack を送り (直前確定の取り消し等)、consumed == false のときだけ直接削除する。
     private func handleDeleteTap() {
-        if adapter.isComposing, let session {
+        if !fieldPolicy.isPassthrough, let session {
             let event = ImeEventFactory.virtualKey(ImeEventFactory.vkBack, field: currentFacts())
             if sendToCore(session: session, eventJSON: event) {
                 return
             }
         }
-        isApplyingInternalEdit = true
         proxyWrapper?.deleteBackward()
-        isApplyingInternalEdit = false
+        adapter.recordOwnEdit(from: proxyWrapper)
     }
 
     private func handleEnterTap() {
-        if adapter.isComposing, let session {
+        if !fieldPolicy.isPassthrough, let session {
             let event = ImeEventFactory.virtualKey(ImeEventFactory.vkReturn, field: currentFacts())
             if sendToCore(session: session, eventJSON: event) {
                 return
             }
         }
-        isApplyingInternalEdit = true
         proxyWrapper?.insertText("\n")
-        isApplyingInternalEdit = false
+        adapter.recordOwnEdit(from: proxyWrapper)
     }
 
     private func commitPendingCompositionIfNeeded() {
@@ -297,16 +325,22 @@ final class KeyboardPresentationModel: ObservableObject {
             coreError = true
             return false
         }
-        isApplyingInternalEdit = true
-        defer { isApplyingInternalEdit = false }
         do {
             let consumed = try adapter.apply(json: reply, to: proxyWrapper)
-            candidates = adapter.candidates
-            selectedCandidateIndex = adapter.selectedCandidateIndex
-            isJapaneseMode = adapter.isJapanese
+            if candidateBar.candidates != adapter.candidates {
+                candidateBar.candidates = adapter.candidates
+            }
+            if candidateBar.selectedIndex != adapter.selectedCandidateIndex {
+                candidateBar.selectedIndex = adapter.selectedCandidateIndex
+            }
+            if candidateBar.isJapaneseMode != adapter.isJapanese {
+                candidateBar.isJapaneseMode = adapter.isJapanese
+            }
             if currentLayout == .romaji || currentLayout == .qwerty {
-                let desired: LayoutId = isJapaneseMode ? .romaji : .qwerty
-                currentLayout = desired
+                let desired: LayoutId = adapter.isJapanese ? .romaji : .qwerty
+                if currentLayout != desired {
+                    currentLayout = desired
+                }
                 originLetterLayout = desired
             }
             return consumed
@@ -326,7 +360,13 @@ final class KeyboardPresentationModel: ObservableObject {
 
     private func triggerHapticIfEnabled() {
         guard hostController?.hasFullAccess == true, CoreConfig.hapticsEnabled else { return }
-        feedback.impactOccurred()
+        let generator = feedbackGenerator ?? {
+            let created = UIImpactFeedbackGenerator(style: .light)
+            feedbackGenerator = created
+            return created
+        }()
+        generator.impactOccurred()
+        generator.prepare()
     }
 
     private func loadRecentEmojis() {
@@ -370,7 +410,6 @@ final class KeyboardPresentationModel: ObservableObject {
         }
     }
 
-    /// バンドル内に mozc.data があり、C++ 側 meltype_mozc_ios_init がリンクされている場合に初期化する。
     private static func initializeBundledMozcIfPresent(userProfileDir: String) {
         typealias MozcInitFn = @convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32
         guard let mozcDataPath = Bundle.main.path(forResource: "mozc", ofType: "data"),
@@ -388,14 +427,22 @@ final class KeyboardPresentationModel: ObservableObject {
 }
 
 public final class KeyboardViewController: UIInputViewController {
+    private static let keyboardHeight: CGFloat = 256
+
     private let model = KeyboardPresentationModel()
     private var hostingController: UIHostingController<KeyboardRootView>?
+    private var heightConstraint: NSLayoutConstraint?
 
     override public func viewDidLoad() {
         super.viewDidLoad()
         model.attach(to: self)
 
-        let rootView = KeyboardRootView(model: model)
+        let height = view.heightAnchor.constraint(equalToConstant: Self.keyboardHeight)
+        height.priority = .defaultHigh
+        height.isActive = true
+        self.heightConstraint = height
+
+        let rootView = KeyboardRootView(model: model, candidateBar: model.candidateBar)
         let hc = UIHostingController(rootView: rootView)
         hc.view.translatesAutoresizingMaskIntoConstraints = false
         hc.view.backgroundColor = .clear
@@ -424,6 +471,7 @@ public final class KeyboardViewController: UIInputViewController {
 
 struct KeyboardRootView: View {
     @ObservedObject var model: KeyboardPresentationModel
+    let candidateBar: CandidateBarState
 
     var body: some View {
         if model.coreError {
@@ -436,13 +484,11 @@ struct KeyboardRootView: View {
                     }
                 }
             )
-            .frame(height: 220)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(spacing: 4) {
                 CandidateBarView(
-                    candidates: model.candidates,
-                    selectedIndex: model.selectedCandidateIndex,
-                    isJapaneseMode: model.isJapaneseMode,
+                    state: candidateBar,
                     onSelect: { model.selectCandidate($0) }
                 )
 
@@ -454,34 +500,42 @@ struct KeyboardRootView: View {
                         onDelete: { model.performAction(.delete) }
                     )
                 } else {
-                    KeyGridView(model: model)
+                    KeyGridView(
+                        spec: KeyLayouts.layout(
+                            for: model.currentLayout,
+                            needsGlobeKey: model.needsGlobeKey,
+                            originLetterLayout: model.originLetterLayout
+                        ),
+                        shiftMode: model.shiftMode,
+                        onAction: { model.performAction($0) },
+                        onSpaceSlide: { model.handleSpaceHorizontalSteps($0) },
+                        onSpaceVerticalSwipe: { model.toggleLanguageMode() }
+                    )
                 }
             }
             .padding(.horizontal, 3)
             .padding(.top, 4)
             .padding(.bottom, 4)
-            .frame(height: 256)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }
 
 private struct CandidateBarView: View {
-    let candidates: [CandidateChoice]
-    let selectedIndex: Int?
-    let isJapaneseMode: Bool
+    @ObservedObject var state: CandidateBarState
     let onSelect: (CandidateChoice) -> Void
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                if candidates.isEmpty {
-                    Text(isJapaneseMode ? "あ Meltype" : "A Meltype")
+                if state.candidates.isEmpty {
+                    Text(state.isJapaneseMode ? "あ Meltype" : "A Meltype")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                 } else {
-                    ForEach(Array(candidates.enumerated()), id: \.element.id) { idx, choice in
+                    ForEach(Array(state.candidates.enumerated()), id: \.element.id) { idx, choice in
                         Button {
                             onSelect(choice)
                         } label: {
@@ -491,7 +545,7 @@ private struct CandidateBarView: View {
                                 .padding(.vertical, 6)
                                 .background(
                                     RoundedRectangle(cornerRadius: 6)
-                                        .fill(idx == selectedIndex ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.12))
+                                        .fill(idx == state.selectedIndex ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.12))
                                 )
                         }
                         .buttonStyle(.plain)
@@ -504,59 +558,105 @@ private struct CandidateBarView: View {
     }
 }
 
+private struct KeyWeightKey: LayoutValueKey {
+    static let defaultValue: Double = 1.0
+}
+
+/// GeometryReader を使わず 1 パスでキー幅を配分する軽量 Layout (iOS 16+)。
+private struct WeightedKeyRowLayout: Layout {
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 44)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let totalWeight = subviews.reduce(0.0) { $0 + $1[KeyWeightKey.self] }
+        let totalSpacing = spacing * CGFloat(max(0, subviews.count - 1))
+        let usableWidth = max(0, bounds.width - totalSpacing)
+        var x = bounds.minX
+
+        for subview in subviews {
+            let weight = subview[KeyWeightKey.self]
+            let w = totalWeight > 0 ? usableWidth * CGFloat(weight / totalWeight) : 0
+            subview.place(
+                at: CGPoint(x: x, y: bounds.minY),
+                proposal: ProposedViewSize(width: w, height: bounds.height)
+            )
+            x += w + spacing
+        }
+    }
+}
+
 private struct KeyGridView: View {
-    @ObservedObject var model: KeyboardPresentationModel
+    let spec: KeyboardLayoutSpec
+    let shiftMode: ShiftMode
+    let onAction: (KeyAction) -> Void
+    let onSpaceSlide: (Int) -> Void
+    let onSpaceVerticalSwipe: () -> Void
 
     var body: some View {
-        let spec = KeyLayouts.layout(
-            for: model.currentLayout,
-            needsGlobeKey: model.needsGlobeKey,
-            originLetterLayout: model.originLetterLayout
-        )
         VStack(spacing: 6) {
             ForEach(Array(spec.rows.enumerated()), id: \.offset) { _, row in
-                GeometryReader { geo in
-                    let totalWeight = row.reduce(0.0) { $0 + $1.widthWeight }
-                    let spacing: CGFloat = 5
-                    let availableWidth = max(0, geo.size.width - spacing * CGFloat(max(0, row.count - 1)))
-                    HStack(spacing: spacing) {
-                        ForEach(row) { key in
-                            let w = availableWidth * CGFloat(key.widthWeight / totalWeight)
-                            KeyCapView(key: key, model: model)
-                                .frame(width: w, height: geo.size.height)
-                        }
+                WeightedKeyRowLayout(spacing: 5) {
+                    ForEach(row) { key in
+                        keyView(for: key)
+                            .layoutValue(key: KeyWeightKey.self, value: key.widthWeight)
                     }
                 }
             }
         }
     }
+
+    @ViewBuilder
+    private func keyView(for key: KeySpec) -> some View {
+        switch key.action {
+        case .space:
+            SpaceKeyView(
+                key: key,
+                onTap: { onAction(.space) },
+                onSlide: onSpaceSlide,
+                onVerticalSwipe: onSpaceVerticalSwipe
+            )
+        case .delete:
+            RepeatableDeleteKeyView(
+                key: key,
+                onDelete: { onAction(.delete) }
+            )
+        default:
+            StandardKeyView(
+                key: key,
+                shiftMode: shiftMode,
+                onTap: { onAction(key.action) }
+            )
+        }
+    }
 }
 
-private struct KeyCapView: View {
+/// 通常キー用のステートレスな軽量 View (不要な @State を持たない)。
+private struct StandardKeyView: View {
     let key: KeySpec
-    @ObservedObject var model: KeyboardPresentationModel
-
-    @State private var spaceTracker = SpaceGestureTracker()
-    @State private var longPressTask: Task<Void, Never>?
-    @State private var isPressed = false
+    let shiftMode: ShiftMode
+    let onTap: () -> Void
 
     private var displayLabel: String {
         switch key.action {
         case .romaji, .text:
-            if key.label.count == 1, model.shiftMode.isUppercase {
+            if key.label.count == 1, shiftMode.isUppercase {
                 return key.label.uppercased()
             }
             return key.label
         case .shift:
-            return model.shiftMode == .capsLock ? "⇪" : "⇧"
+            return shiftMode == .capsLock ? "⇪" : "⇧"
         default:
             return key.label
         }
     }
 
-    private var isSpecialKey: Bool {
+    private var isSpecial: Bool {
         switch key.action {
-        case .romaji, .text, .space:
+        case .romaji, .text:
             return false
         default:
             return true
@@ -564,32 +664,37 @@ private struct KeyCapView: View {
     }
 
     var body: some View {
-        Group {
-            if key.action == .space {
-                spaceKeyBody
-            } else if key.action == .delete {
-                repeatableDeleteBody
-            } else {
-                Button {
-                    model.performAction(key.action)
-                } label: {
-                    keyBackground(highlighted: isSpecialKey && key.action == .shift && model.shiftMode != .off)
-                }
-                .buttonStyle(.plain)
-            }
+        Button(action: onTap) {
+            KeyCapSurface(
+                label: displayLabel,
+                isSpecial: isSpecial,
+                highlighted: key.action == .shift && shiftMode != .off
+            )
         }
+        .buttonStyle(.plain)
         .accessibilityLabel(key.accessibilityLabel)
     }
+}
 
-    private var spaceKeyBody: some View {
-        keyBackground(highlighted: isPressed)
+private struct SpaceKeyView: View {
+    let key: KeySpec
+    let onTap: () -> Void
+    let onSlide: (Int) -> Void
+    let onVerticalSwipe: () -> Void
+
+    @State private var tracker = SpaceGestureTracker()
+    @State private var longPressTask: Task<Void, Never>?
+    @State private var isPressed = false
+
+    var body: some View {
+        KeyCapSurface(label: key.label, isSpecial: false, highlighted: isPressed)
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
                         if !isPressed {
                             isPressed = true
                             let nowMs = Int64(ProcessInfo.processInfo.systemUptime * 1000)
-                            spaceTracker.begin(
+                            tracker.begin(
                                 x: value.startLocation.x,
                                 y: value.startLocation.y,
                                 timeMs: nowMs
@@ -599,12 +704,12 @@ private struct KeyCapView: View {
                                 try? await Task.sleep(for: .milliseconds(SpaceGestureTracker.longPressMs))
                                 guard !Task.isCancelled else { return }
                                 let t = Int64(ProcessInfo.processInfo.systemUptime * 1000)
-                                _ = spaceTracker.activateLongPress(timeMs: t)
+                                _ = tracker.activateLongPress(timeMs: t)
                             }
                         } else {
-                            let steps = spaceTracker.move(x: value.location.x, y: value.location.y)
+                            let steps = tracker.move(x: value.location.x, y: value.location.y)
                             if steps != 0 {
-                                model.handleSpaceHorizontalSteps(steps)
+                                onSlide(steps)
                             }
                         }
                     }
@@ -612,52 +717,68 @@ private struct KeyCapView: View {
                         isPressed = false
                         longPressTask?.cancel()
                         longPressTask = nil
-                        switch spaceTracker.end() {
+                        switch tracker.end() {
                         case .normalTap:
-                            model.performAction(.space)
+                            onTap()
                         case .verticalLanguageSwipe:
-                            model.toggleLanguageMode()
+                            onVerticalSwipe()
                         case .consumedHorizontalSlide:
                             break
                         }
                     }
             )
+            .accessibilityLabel(key.accessibilityLabel)
     }
+}
 
-    private var repeatableDeleteBody: some View {
-        keyBackground(highlighted: isPressed)
+private struct RepeatableDeleteKeyView: View {
+    let key: KeySpec
+    let onDelete: () -> Void
+
+    @State private var repeatTask: Task<Void, Never>?
+    @State private var isPressed = false
+
+    var body: some View {
+        KeyCapSurface(label: key.label, isSpecial: true, highlighted: isPressed)
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { _ in
                         guard !isPressed else { return }
                         isPressed = true
-                        model.performAction(.delete)
-                        longPressTask?.cancel()
-                        longPressTask = Task { @MainActor in
+                        onDelete()
+                        repeatTask?.cancel()
+                        repeatTask = Task { @MainActor in
                             try? await Task.sleep(for: .milliseconds(400))
                             while !Task.isCancelled && isPressed {
-                                model.performAction(.delete)
+                                onDelete()
                                 try? await Task.sleep(for: .milliseconds(75))
                             }
                         }
                     }
                     .onEnded { _ in
                         isPressed = false
-                        longPressTask?.cancel()
-                        longPressTask = nil
+                        repeatTask?.cancel()
+                        repeatTask = nil
                     }
             )
+            .accessibilityLabel(key.accessibilityLabel)
     }
+}
 
-    private func keyBackground(highlighted: Bool) -> some View {
+private struct KeyCapSurface: View {
+    let label: String
+    let isSpecial: Bool
+    let highlighted: Bool
+
+    var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 6)
                 .fill(highlighted
                     ? Color.accentColor.opacity(0.28)
-                    : (isSpecialKey ? Color(UIColor.systemGray3) : Color(UIColor.systemBackground)))
+                    : (isSpecial ? Color(UIColor.systemGray3) : Color(UIColor.systemBackground)))
                 .shadow(color: .black.opacity(0.18), radius: 0.5, x: 0, y: 1)
-            Text(displayLabel)
-                .font(.system(size: key.label.count > 2 ? 14 : 18, weight: .regular))
+            Text(label)
+                .font(.system(size: label.count > 2 ? 14 : 18, weight: .regular))
                 .foregroundStyle(.primary)
         }
     }
@@ -677,11 +798,16 @@ private struct EmojiKeyboardPanel: View {
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 8)
 
+    private var deduplicatedEmojis: [String] {
+        let recentSet = Set(recents)
+        return recents + Self.presetEmojis.filter { !recentSet.contains($0) }
+    }
+
     var body: some View {
         VStack(spacing: 6) {
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 8) {
-                    ForEach(Array((recents + Self.presetEmojis).enumerated()), id: \.offset) { _, emoji in
+                    ForEach(deduplicatedEmojis, id: \.self) { emoji in
                         Button {
                             onSelectEmoji(emoji)
                         } label: {

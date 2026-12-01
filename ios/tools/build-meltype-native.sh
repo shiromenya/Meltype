@@ -86,7 +86,10 @@ for spec in "ios-arm64:iPhoneOS" "iossimulator-arm64:iPhoneSimulator"; do
   dotnet publish "$CSPROJ" -c Release -r "$RID" \
     -p:PublishAot=true -p:NativeLib=Shared -p:StripSymbols=true \
     -p:DisableUnsupportedError=true -p:PublishAotUsingRuntimePack=true \
-    -p:InvariantGlobalization=false \
+    -p:InvariantGlobalization=true \
+    -p:OptimizationPreference=Size \
+    -p:StackTraceSupport=false -p:IlcGenerateStackTraceData=false \
+    -p:EventSourceSupport=false -p:DebuggerSupport=false \
     -p:Version="$VERSION" -o "$PUB"
 
   DYLIB="$(find "$PUB" -maxdepth 1 -type f \( -name "MeltypeNative.dylib" -o -name "libMeltypeNative.dylib" \) -print -quit)"

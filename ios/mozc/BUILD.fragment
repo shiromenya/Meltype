@@ -9,6 +9,7 @@ cc_library(
         ":attribute",
         ":converter_interface",
         ":segments",
+        "//base:init_mozc",
         "//base:system_util",
         "//composer",
         "//config:config_handler",

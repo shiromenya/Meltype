@@ -77,3 +77,5 @@ targets:
     dependencies:
       - package: MeltypeCoreKit
         product: MeltypeCoreKit
+      - framework: Frameworks/MeltypeNative.xcframework
+        embed: false

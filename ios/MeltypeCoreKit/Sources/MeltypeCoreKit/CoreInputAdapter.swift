@@ -33,6 +33,13 @@ public struct CandidateChoice: Sendable, Equatable, Identifiable {
 public final class CoreInputAdapter {
     private static let beforeMaxLength = 64
     private static let afterMaxLength = 64
+    private static let snapshotBeforeLength = 32
+    private static let snapshotAfterLength = 16
+
+    private struct ProxySnapshot: Equatable {
+        let beforeSuffix: String?
+        let afterPrefix: String?
+    }
 
     /// 現在 Marked Text として表示している未確定文字列。
     public private(set) var shownComposing: String = ""
@@ -50,6 +57,9 @@ public final class CoreInputAdapter {
     /// 候補バー内の選択位置。
     public private(set) var selectedCandidateIndex: Int?
 
+    /// 自分の編集直後に非同期で飛んでくる textDidChange を見分けるための期待スナップショット。
+    private var expectedSnapshots: [ProxySnapshot] = []
+
     public init() {}
 
     public func clear() {
@@ -57,6 +67,45 @@ public final class CoreInputAdapter {
         latestView = nil
         candidates = []
         selectedCandidateIndex = nil
+        expectedSnapshots.removeAll()
+    }
+
+    /// 自分の編集（直接 insertText / deleteBackward 等を含む）直後の状態を記録する。
+    public func recordOwnEdit(from proxy: TextDocumentProxyControlling?) {
+        guard let proxy else { return }
+        let snap = Self.captureSnapshot(from: proxy)
+        if expectedSnapshots.last != snap {
+            expectedSnapshots.append(snap)
+            if expectedSnapshots.count > 8 {
+                expectedSnapshots.removeFirst(expectedSnapshots.count - 8)
+            }
+        }
+    }
+
+    /// textDidChange が自分の編集による非同期通知であれば true を返す (CaretMoved を送らない)。
+    /// ユーザーやアプリによる外部のカーソル移動であれば false を返し、期待キューをクリアする。
+    public func consumeOwnTextChange(from proxy: TextDocumentProxyControlling?) -> Bool {
+        guard let proxy else { return false }
+        let current = Self.captureSnapshot(from: proxy)
+        if let idx = expectedSnapshots.firstIndex(of: current) {
+            expectedSnapshots.removeFirst(idx + 1)
+            return true
+        }
+        if isComposing,
+           let before = proxy.documentContextBeforeInput,
+           before.hasSuffix(shownComposing),
+           !expectedSnapshots.isEmpty {
+            return true
+        }
+        expectedSnapshots.removeAll()
+        return false
+    }
+
+    private static func captureSnapshot(from proxy: TextDocumentProxyControlling) -> ProxySnapshot {
+        ProxySnapshot(
+            beforeSuffix: proxy.documentContextBeforeInput.map { String($0.suffix(snapshotBeforeLength)) },
+            afterPrefix: proxy.documentContextAfterInput.map { String($0.prefix(snapshotAfterLength)) }
+        )
     }
 
     /// 次のイベントで Core に渡す入力欄の事実 (ImeFieldFacts) を組み立てる。
@@ -78,11 +127,11 @@ public final class CoreInputAdapter {
             )
         }
 
-        let rawBefore = proxy.documentContextBeforeInput
         let before: String?
-        if let rawBefore {
+        if let rawBefore = proxy.documentContextBeforeInput {
             if isComposing && rawBefore.hasSuffix(shownComposing) {
-                let stripped = String(rawBefore.dropLast(shownComposing.count))
+                // Substring のまま末尾を削ってから suffix を取ることで長文全体のコピーを避ける
+                let stripped = rawBefore.dropLast(shownComposing.count)
                 before = String(stripped.suffix(Self.beforeMaxLength))
             } else {
                 before = String(rawBefore.suffix(Self.beforeMaxLength))
@@ -157,6 +206,7 @@ public final class CoreInputAdapter {
                 proxy.unmarkText()
                 shownComposing = ""
             }
+            recordOwnEdit(from: proxy)
         } else {
             shownComposing = result.view?.text ?? ""
         }

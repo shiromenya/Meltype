@@ -175,6 +175,11 @@ struct MeltypeCoreKitTests {
         #expect(proxy.marked == nil)
         #expect(proxy.before == "先頭:今日は天気")
         #expect(!adapter.isComposing)
+        // 自分の編集直後に非同期で届く textDidChange は自分の編集として吸収する
+        #expect(adapter.consumeOwnTextChange(from: proxy))
+        // ユーザーが外部タップでカーソルを動かした場合は false (CaretMoved を送るべき)
+        proxy.adjustTextPosition(byCharacterOffset: -3)
+        #expect(!adapter.consumeOwnTextChange(from: proxy))
     }
 
     @Test("CoreConfig writes only known keys atomically")

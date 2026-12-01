@@ -6,6 +6,7 @@
 // Dirty Memory を抑えながら native/mozc/meltype_mozc_helper.cc と同一の 1 行プロトコルを処理する。
 
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -17,6 +18,7 @@
 #include "absl/status/status.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
+#include "base/init_mozc.h"
 #include "base/system_util.h"
 #include "composer/composer.h"
 #include "config/config_handler.h"
@@ -174,13 +176,32 @@ extern "C" int32_t meltype_mozc_ios_init(const char* mozc_data_path,
   std::lock_guard<std::mutex> lock(g_mutex);
   if (g_helper) return 1;
 
+  static bool s_mozc_inited = false;
+  if (!s_mozc_inited) {
+    char prog[] = "meltype_ios";
+    char* argv_arr[] = {prog, nullptr};
+    int argc = 1;
+    char** argv = argv_arr;
+    mozc::InitMozc(prog, &argc, &argv);
+    s_mozc_inited = true;
+  }
+
   if (user_profile_dir && user_profile_dir[0] != '\0') {
     mozc::SystemUtil::SetUserProfileDirectory(user_profile_dir);
   }
   auto dm = mozc::DataManager::CreateFromFile(mozc_data_path);
-  if (!dm.ok()) return 0;
-  auto engine = mozc::Engine::CreateDesktopEngine(std::move(*dm));
-  if (!engine.ok()) return 0;
+  if (!dm.ok()) {
+    std::fprintf(stderr, "[MeltypeMozc] DataManager::CreateFromFile failed: %s\n",
+                 std::string(dm.status().message()).c_str());
+    return 0;
+  }
+  // Keyboard Extension のメモリ上限を抑えるためモバイル向けエンジン構成を使用する
+  auto engine = mozc::Engine::CreateMobileEngine(std::move(*dm));
+  if (!engine.ok()) {
+    std::fprintf(stderr, "[MeltypeMozc] Engine::CreateMobileEngine failed: %s\n",
+                 std::string(engine.status().message()).c_str());
+    return 0;
+  }
   g_helper = std::make_unique<IosMozcHelper>(*std::move(engine));
   return 1;
 }
