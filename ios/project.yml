@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Meltype Contributors
+#
+# XcodeGen specification for Meltype for iOS.
+# Run `bash ios/tools/build-meltype-native.sh --ios` first so Frameworks/MeltypeNative.xcframework exists,
+# then generate Meltype.xcodeproj with:
+#   cd ios && xcodegen generate
+
+name: Meltype
+options:
+  bundleIdPrefix: app.meltype
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "16.0"
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "6.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+
+packages:
+  MeltypeCoreKit:
+    path: MeltypeCoreKit
+
+targets:
+  MeltypeApp:
+    type: application
+    platform: iOS
+    sources:
+      - path: MeltypeApp
+        excludes:
+          - Info.plist
+          - "*.entitlements"
+    info:
+      path: MeltypeApp/Info.plist
+    entitlements:
+      path: MeltypeApp/MeltypeApp.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.meltype.ios
+        CODE_SIGN_STYLE: Automatic
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+    dependencies:
+      - package: MeltypeCoreKit
+        product: MeltypeCoreKit
+      - framework: Frameworks/MeltypeNative.xcframework
+        embed: true
+      - target: MeltypeKeyboard
+        embed: true
+
+  MeltypeKeyboard:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: MeltypeKeyboard
+        excludes:
+          - Info.plist
+          - "*.entitlements"
+    info:
+      path: MeltypeKeyboard/Info.plist
+    entitlements:
+      path: MeltypeKeyboard/MeltypeKeyboard.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.meltype.ios.keyboard
+        APPLICATION_EXTENSION_API_ONLY: YES
+        CODE_SIGN_STYLE: Automatic
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+          - "@executable_path/../../Frameworks"
+    dependencies:
+      - package: MeltypeCoreKit
+        product: MeltypeCoreKit

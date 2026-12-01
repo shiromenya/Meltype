@@ -1,0 +1,6 @@
+build/
+Frameworks/
+*.xcodeproj
+*.xcworkspace
+MeltypeCoreKit/.build/
+MeltypeCoreKit/.swiftpm/

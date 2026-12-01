@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Meltype Contributors
+
+import CMeltypeBridge
+import Foundation
+
+/// C のワーカーから通知を受け取るためのグローバル登録口。
+private final class ConversionReadyHub: @unchecked Sendable {
+    static let shared = ConversionReadyHub()
+    private let lock = NSLock()
+    private var handler: (@Sendable () -> Void)?
+
+    func setHandler(_ next: (@Sendable () -> Void)?) {
+        lock.lock()
+        handler = next
+        lock.unlock()
+    }
+
+    func notify() {
+        lock.lock()
+        let current = handler
+        lock.unlock()
+        current?()
+    }
+}
+
+private let cConversionReadyCallback: meltype_ready_callback_t = {
+    ConversionReadyHub.shared.notify()
+}
+
+/// Mozc がリンクされていない環境 (軽量単体テストやフォールバック確認) 用の最小コールバック。
+/// Mozc が無い場合は空応答を返し、Core はかな・英字判定のまま安全に動作する。
+private let fallbackMozcCallback: meltype_mozc_callback_t = { requestPtr in
+    guard let requestPtr else { return nil }
+    let line = String(cString: requestPtr)
+    if line.hasPrefix("D\t") {
+        return cmeltype_strdup_utf8("OK")
+    }
+    return cmeltype_strdup_utf8("")
+}
+
+/// Meltype.Core (NativeAOT) のプロセス初期化と ImeHost セッションを管理する。
+public final class MeltypeCoreSession {
+    private static let initLock = NSLock()
+    private static var runtimeInitialized = false
+    private static var configuredDataDirectory: String?
+
+    private var handle: UnsafeMutableRawPointer?
+
+    public var isAvailable: Bool { handle != nil }
+
+    /// プロセス内で一度だけ MELTYPE_DATA_DIR と Core ランタイムを初期化する。
+    public static func initializeProcessIfNeeded(
+        dataDirectoryURL: URL,
+        explicitLibraryPath: String? = nil,
+        mozcCallback: meltype_mozc_callback_t? = nil
+    ) -> Bool {
+        initLock.lock()
+        defer { initLock.unlock() }
+
+        if runtimeInitialized {
+            return true
+        }
+
+        try? FileManager.default.createDirectory(at: dataDirectoryURL, withIntermediateDirectories: true)
+        if configuredDataDirectory == nil {
+            setenv("MELTYPE_DATA_DIR", dataDirectoryURL.path, 1)
+            configuredDataDirectory = dataDirectoryURL.path
+        }
+
+        let loaded: Bool
+        if let explicitLibraryPath {
+            loaded = explicitLibraryPath.withCString { cmeltype_load($0) }
+        } else {
+            loaded = cmeltype_load(nil)
+        }
+        guard loaded else { return false }
+
+        let cb = mozcCallback ?? resolveLinkedMozcCallback() ?? fallbackMozcCallback
+        guard cmeltype_inprocess_init(cb) != 0 else {
+            return false
+        }
+        cmeltype_set_conversion_ready(cConversionReadyCallback)
+        runtimeInitialized = true
+        return true
+    }
+
+    public static func setConversionReadyHandler(_ handler: (@Sendable () -> Void)?) {
+        ConversionReadyHub.shared.setHandler(handler)
+    }
+
+    public init() {
+        if Self.runtimeInitialized {
+            self.handle = cmeltype_ime_create()
+        }
+    }
+
+    deinit {
+        if let handle {
+            cmeltype_ime_destroy(handle)
+        }
+    }
+
+    public func handle(eventJSON: String) -> String? {
+        guard let handle else { return nil }
+        return eventJSON.withCString { cStr in
+            let u8Ptr = UnsafeRawPointer(cStr).assumingMemoryBound(to: UInt8.self)
+            guard let outPtr = cmeltype_ime_handle(handle, u8Ptr) else { return nil }
+            defer { cmeltype_free(outPtr) }
+            return String(cString: outPtr)
+        }
+    }
+
+    /// バイナリ内に Mozc の iOS ブリッジ関数 (meltype_mozc_ios_request) がリンクされていれば解決する。
+    private static func resolveLinkedMozcCallback() -> meltype_mozc_callback_t? {
+        guard let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2),
+              let sym = dlsym(rtldDefault, "meltype_mozc_ios_request") else {
+            return nil
+        }
+        return unsafeBitCast(sym, to: meltype_mozc_callback_t.self)
+    }
+}

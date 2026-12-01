@@ -61,6 +61,13 @@ internal static class FrontProtocolTests
             Unused: ["version", "handlesInput", "imeOpen", "capture", "printableAscii", "printableAsciiExcept", "shortcuts", "vk", "modifiers",
                 "ctrlKeysWhileComposing", "revision", "currentWord", "moveCaretBack", "insertByPaste", "keyReleases", "altKeys"],
             Others: []),
+        new("iOS", "ios/MeltypeCoreKit/Sources/MeltypeCoreKit/ImeJson.swift", source => source[source.IndexOf("public struct ImeOutput", StringComparison.Ordinal)..source.IndexOf("/// Core に送る出来事", StringComparison.Ordinal)],
+            new([], Fields: true),
+            // iOS の Keyboard Extension はハードウェアキー捕獲 (capture) を行わず、setMarkedText と adjustTextPosition で編集・カーソル位置を反映する。
+            Unused: ["version", "handlesInput", "imeOpen", "modeIndicatorMs", "capture", "printableAscii", "printableAsciiExcept", "shortcuts", "vk", "modifiers",
+                "ctrlKeysWhileComposing", "revision", "currentWord", "insertByPaste", "keyReleases", "altKeys",
+                "hint", "spellingSuggestion", "typedKeys", "notes", "colors", "numbered", "selectedMeaning", "meaningDelayMs"],
+            Others: []),
     ];
 
     [Test]

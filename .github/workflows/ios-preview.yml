@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Meltype Contributors
+#
+# iOS 実験版の検証ワークフロー (macos-15):
+#   1. C# Core テスト (FrontProtocolTests の iOS プロトコル検査を含む)
+#   2. macOS ホスト向け NativeAOT ビルド + Swift Package 単体・E2E 結合テスト
+#   3. ios-arm64 / iossimulator-arm64 向け NativeAOT XCFramework ビルド
+#   4. XcodeGen + xcodebuild による MeltypeApp (.app) + MeltypeKeyboard (.appex) コンパイル検証
+name: iOS build & test preview
+
+on:
+  push:
+    branches:
+      - 'feat/ios*'
+    paths:
+      - 'ios/**'
+      - 'src/Meltype.Core/**'
+      - 'src/Meltype.Core.CApi/**'
+      - 'src/Meltype.Core.Tests/**'
+      - '.github/workflows/ios-preview.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  ios-verify:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Check toolchain versions
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+          dotnet --version
+
+      - name: Run shared Core & FrontProtocolTests
+        run: dotnet run --project src/Meltype.Core.Tests/Meltype.Core.Tests.csproj -c Release
+
+      - name: Build host MeltypeNative dylib & run Swift E2E tests
+        run: |
+          bash ios/tools/build-meltype-native.sh --host
+          HOST_LIB="$(find ios/build -name 'MeltypeNative.dylib' -print -quit)"
+          test -f "$HOST_LIB"
+          MELTYPE_NATIVE_LIB="$PWD/$HOST_LIB" swift test --package-path ios/MeltypeCoreKit
+
+      - name: Build iOS NativeAOT XCFramework (ios-arm64 & iossimulator-arm64)
+        run: bash ios/tools/build-meltype-native.sh --ios
+
+      - name: Generate Xcode project and build iOS Simulator app + keyboard extension
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          cd ios
+          xcodegen generate
+          xcodebuild \
+            -project Meltype.xcodeproj \
+            -scheme MeltypeApp \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -configuration Release \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package Simulator app bundle artifact
+        run: |
+          APP_PATH="$(find ios/build/DerivedData/Build/Products -maxdepth 2 -name 'MeltypeApp.app' -print -quit)"
+          test -d "$APP_PATH"
+          test -d "$APP_PATH/PlugIns/MeltypeKeyboard.appex"
+          test -d "$APP_PATH/Frameworks/MeltypeNative.framework"
+          mkdir -p ios/build/artifact
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" ios/build/artifact/MeltypeApp-iphonesimulator.zip
+
+      - name: Upload iOS Simulator build artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: meltype-ios-simulator-preview
+          path: ios/build/artifact/MeltypeApp-iphonesimulator.zip
+          retention-days: 14
