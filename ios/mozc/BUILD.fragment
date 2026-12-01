@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Meltype Contributors
 #
 # iOS 向けインプロセス Mozc C ブリッジ。converter/BUILD.bazel の末尾に追加してビルドする。
-cc_library(
+mozc_cc_library(
     name = "meltype_mozc_ios",
     srcs = ["meltype_mozc_ios.cc"],
     deps = [
