@@ -118,6 +118,11 @@ public final class MeltypeCoreSession {
         ConversionReadyHub.shared.setHandler(handler)
     }
 
+    public static var lastLoadError: String {
+        guard let ptr = cmeltype_last_error() else { return "" }
+        return String(cString: ptr)
+    }
+
     public init() {
         if Self.processState.isInitialized {
             self.handle = cmeltype_ime_create()

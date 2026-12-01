@@ -111,7 +111,8 @@ struct MeltypeCoreKitTests {
         tracker.begin(x: 100, y: 50, timeMs: 0)
         let activated = tracker.activateLongPress(timeMs: 300)
         let stepRight = tracker.move(x: 125, y: 52)
-        let stepLeft = tracker.move(x: 112, y: 52)
+        // anchorX advances from 100 to 120 (+2 * 10pt); moving back to 108 (-12pt) yields -1 step.
+        let stepLeft = tracker.move(x: 108, y: 52)
         let slideOutcome = tracker.end()
         #expect(activated)
         #expect(stepRight == 2)
@@ -207,44 +208,5 @@ struct MeltypeCoreKitTests {
         let reloaded = CoreConfig(directoryURL: tempDir)
         #expect(reloaded.liveConversion == false)
         #expect(reloaded.fullWidthSpace == true)
-    }
-
-    @MainActor
-    @Test("NativeAOT Core end-to-end smoke test when MELTYPE_NATIVE_LIB is provided")
-    func nativeCoreEndToEndIfPresent() throws {
-        guard let libPath = ProcessInfo.processInfo.environment["MELTYPE_NATIVE_LIB"],
-              !libPath.isEmpty else {
-            return
-        }
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("meltype-ios-e2e-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let initialized = MeltypeCoreSession.initializeProcessIfNeeded(
-            dataDirectoryURL: tempDir,
-            explicitLibraryPath: libPath
-        )
-        #expect(initialized)
-
-        let session = MeltypeCoreSession()
-        #expect(session.isAvailable)
-
-        let proxy = MockTextProxy()
-        let adapter = CoreInputAdapter()
-        for scalar in "konnichiha".unicodeScalars {
-            let facts = adapter.fieldFacts(from: proxy)
-            let event = ImeEventFactory.characterKey(scalar, shift: false, field: facts)
-            let reply = session.handle(eventJSON: event)
-            #expect(reply != nil)
-            try adapter.apply(json: reply, to: proxy)
-        }
-        #expect(proxy.marked == "こんにちは")
-
-        let dict = UserDictionaryClient(dataDirectoryURL: tempDir)
-        #expect(dict.toHiragana("meltype") == "めlちゅぺ" || !dict.toHiragana("kanji").isEmpty)
-        #expect(dict.toHiragana("nihongo") == "にほんご")
-        let addRes = dict.add(reading: "nihongo", word: "日本語")
-        #expect(addRes.error == nil)
-        #expect(addRes.words?.contains(where: { $0.reading == "にほんご" && $0.word == "日本語" }) == true)
     }
 }

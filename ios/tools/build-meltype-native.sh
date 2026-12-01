@@ -66,6 +66,7 @@ if [[ "$MODE" == "--host" ]]; then
   dotnet publish "$CSPROJ" -c Release -r "$HOST_RID" \
     -p:PublishAot=true -p:NativeLib=Shared -p:StripSymbols=true \
     -p:Version="$VERSION" -o "$OUT_HOST"
+  codesign --force --sign - "$OUT_HOST/MeltypeNative.dylib"
   echo "Built: $OUT_HOST/MeltypeNative.dylib"
   exit 0
 fi

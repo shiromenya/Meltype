@@ -15,6 +15,10 @@ let package = Package(
             name: "MeltypeCoreKit",
             targets: ["MeltypeCoreKit"]
         ),
+        .executable(
+            name: "MeltypeCoreSmokeRunner",
+            targets: ["MeltypeCoreSmokeRunner"]
+        ),
     ],
     targets: [
         .target(
@@ -26,6 +30,11 @@ let package = Package(
             name: "MeltypeCoreKit",
             dependencies: ["CMeltypeBridge"],
             path: "Sources/MeltypeCoreKit"
+        ),
+        .executableTarget(
+            name: "MeltypeCoreSmokeRunner",
+            dependencies: ["MeltypeCoreKit"],
+            path: "Sources/MeltypeCoreSmokeRunner"
         ),
         .testTarget(
             name: "MeltypeCoreKitTests",

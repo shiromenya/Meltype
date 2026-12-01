@@ -21,6 +21,9 @@ bool cmeltype_load(const char* explicit_path);
 /// Returns true if Meltype.Core C API symbols have been resolved.
 bool cmeltype_is_loaded(void);
 
+/// Returns the last dlopen/dlsym diagnostic string if loading failed.
+const char* cmeltype_last_error(void);
+
 int32_t cmeltype_inprocess_init(meltype_mozc_callback_t mozc_request);
 void cmeltype_set_conversion_ready(meltype_ready_callback_t notify);
 void* cmeltype_ime_create(void);

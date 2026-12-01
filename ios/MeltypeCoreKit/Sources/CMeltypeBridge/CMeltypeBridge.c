@@ -4,6 +4,7 @@
 #include "CMeltypeBridge.h"
 
 #include <dlfcn.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -34,14 +35,25 @@ static struct {
     fn_user_dictionary_t user_dictionary;
 } g_api = {0};
 
-static bool resolve_from(void* handle) {
-    if (!handle) return false;
+static char g_last_error[512] = {0};
+
+static void record_dlerror(const char* context) {
+    const char* err = dlerror();
+    snprintf(g_last_error, sizeof(g_last_error), "%s: %s", context, err ? err : "symbol missing");
+}
+
+static bool resolve_from(void* handle, const char* source) {
+    if (!handle) {
+        record_dlerror(source);
+        return false;
+    }
     fn_android_init_t init_fn = (fn_android_init_t)dlsym(handle, "meltype_android_init");
     fn_ime_create_t create_fn = (fn_ime_create_t)dlsym(handle, "meltype_ime_create");
     fn_ime_handle_t handle_fn = (fn_ime_handle_t)dlsym(handle, "meltype_ime_handle");
     fn_ime_destroy_t destroy_fn = (fn_ime_destroy_t)dlsym(handle, "meltype_ime_destroy");
     fn_free_t free_fn = (fn_free_t)dlsym(handle, "meltype_free");
     if (!init_fn || !create_fn || !handle_fn || !destroy_fn || !free_fn) {
+        record_dlerror(source);
         return false;
     }
     g_api.android_init = init_fn;
@@ -56,6 +68,7 @@ static bool resolve_from(void* handle) {
     g_api.typed_reading = (fn_typed_reading_t)dlsym(handle, "meltype_typed_reading");
     g_api.user_dictionary = (fn_user_dictionary_t)dlsym(handle, "meltype_user_dictionary");
     g_api.loaded = true;
+    g_last_error[0] = '\0';
     return true;
 }
 
@@ -64,17 +77,17 @@ bool cmeltype_load(const char* explicit_path) {
 
     if (explicit_path && explicit_path[0] != '\0') {
         void* h = dlopen(explicit_path, RTLD_NOW | RTLD_LOCAL);
-        if (resolve_from(h)) return true;
+        return resolve_from(h, explicit_path);
     }
 
     const char* env_path = getenv("MELTYPE_NATIVE_LIB");
     if (env_path && env_path[0] != '\0') {
         void* h = dlopen(env_path, RTLD_NOW | RTLD_LOCAL);
-        if (resolve_from(h)) return true;
+        return resolve_from(h, env_path);
     }
 
     // Statically linked symbols in the main binary / app extension.
-    if (resolve_from(RTLD_DEFAULT)) return true;
+    if (resolve_from(RTLD_DEFAULT, "RTLD_DEFAULT")) return true;
 
     // Embedded framework or dylib fallbacks.
     static const char* const candidates[] = {
@@ -86,13 +99,17 @@ bool cmeltype_load(const char* explicit_path) {
     };
     for (int i = 0; candidates[i] != NULL; ++i) {
         void* h = dlopen(candidates[i], RTLD_NOW | RTLD_LOCAL);
-        if (resolve_from(h)) return true;
+        if (resolve_from(h, candidates[i])) return true;
     }
     return false;
 }
 
 bool cmeltype_is_loaded(void) {
     return g_api.loaded;
+}
+
+const char* cmeltype_last_error(void) {
+    return g_last_error;
 }
 
 int32_t cmeltype_inprocess_init(meltype_mozc_callback_t mozc_request) {
