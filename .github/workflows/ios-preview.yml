@@ -30,9 +30,10 @@ on:
       runner:
         description: 'macOS runner label for iOS build'
         required: false
-        default: 'macos-latest'
+        default: 'macos-15-intel'
         type: choice
         options:
+          - macos-15-intel
           - macos-latest
           - macos-15
           - macos-14
@@ -65,7 +66,7 @@ jobs:
         run: dotnet run --project src/Meltype.Core.Tests/Meltype.Core.Tests.csproj -c Release
 
   ios-verify:
-    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -116,6 +117,8 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -configuration Release \
             -derivedDataPath build/DerivedData \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO \
             build
 
