@@ -74,9 +74,10 @@ private final class ProcessRuntimeState: @unchecked Sendable {
             configuredDataDirectory = dataDirectoryURL.path
         }
 
+        let resolvedPath = explicitLibraryPath ?? Self.resolveBundledFrameworkPath()
         let loaded: Bool
-        if let explicitLibraryPath {
-            loaded = explicitLibraryPath.withCString { cmeltype_load($0) }
+        if let resolvedPath {
+            loaded = resolvedPath.withCString { cmeltype_load($0) }
         } else {
             loaded = cmeltype_load(nil)
         }
@@ -89,6 +90,25 @@ private final class ProcessRuntimeState: @unchecked Sendable {
         cmeltype_set_conversion_ready(cConversionReadyCallback)
         runtimeInitialized = true
         return true
+    }
+
+    /// LC_RPATH の有無に左右されないよう、コンテナアプリ / App Extension のバンドル構造から
+    /// MeltypeNative.framework の実ファイルパスを直接解決する。
+    private static func resolveBundledFrameworkPath() -> String? {
+        var candidates: [URL] = []
+        if let frameworksURL = Bundle.main.privateFrameworksURL {
+            candidates.append(frameworksURL.appendingPathComponent("MeltypeNative.framework/MeltypeNative"))
+        }
+        // App Extension (MeltypeApp.app/PlugIns/MeltypeKeyboard.appex) から親アプリの Frameworks を辿る
+        let hostAppURL = Bundle.main.bundleURL
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        candidates.append(hostAppURL.appendingPathComponent("Frameworks/MeltypeNative.framework/MeltypeNative"))
+
+        for url in candidates where FileManager.default.fileExists(atPath: url.path) {
+            return url.path
+        }
+        return nil
     }
 }
 

@@ -11,6 +11,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$HERE/.." && pwd)"
 MOZC_DIR="${1:-$HOME/mozc-ios}"
 CACHE="${2:-}"
 IOS_CPU="${3:-arm64}"
@@ -42,6 +43,9 @@ cd "$SRC"
 python3 build_tools/update_deps.py
 
 COMMON_OPTS=(--config release_build)
+if [[ -f "$ROOT/native/mozc/bazel-downloader.cfg" ]]; then
+  COMMON_OPTS+=("--downloader_config=$ROOT/native/mozc/bazel-downloader.cfg")
+fi
 [[ -n "$CACHE" ]] && COMMON_OPTS+=("--disk_cache=$CACHE")
 
 echo "== 1/3 Building mozc.data =="

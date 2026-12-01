@@ -164,6 +164,10 @@ final class KeyboardPresentationModel: ObservableObject {
         candidateBar.selectedIndex = nil
     }
 
+    func handleMemoryWarning() {
+        feedbackGenerator = nil
+    }
+
     func performAction(_ action: KeyAction) {
         triggerHapticIfEnabled()
         switch action {
@@ -527,6 +531,11 @@ public final class KeyboardViewController: UIInputViewController {
         model.handleDisappear()
     }
 
+    override public func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        model.handleMemoryWarning()
+    }
+
     override public func textWillChange(_ textInput: UITextInput?) {
         super.textWillChange(textInput)
     }
@@ -747,6 +756,21 @@ private struct StandardKeyView: View {
     }
 }
 
+/// ライト・ダークモード両方で iOS 純正キーボードに近い視認性を保つ動的カラー。
+private enum KeyCapColors {
+    static let regularBackground = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(white: 0.34, alpha: 1.0)
+            : UIColor.white
+    })
+
+    static let specialBackground = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(white: 0.22, alpha: 1.0)
+            : UIColor(red: 0.68, green: 0.70, blue: 0.74, alpha: 1.0)
+    })
+}
+
 /// 追加の @State を持たず configuration.isPressed だけで押下ハイライトを出す軽量 ButtonStyle。
 private struct KeyCapButtonStyle: ButtonStyle {
     let isSpecial: Bool
@@ -758,7 +782,7 @@ private struct KeyCapButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: 6)
                     .fill((configuration.isPressed || isActive)
                         ? Color.accentColor.opacity(0.28)
-                        : (isSpecial ? Color(UIColor.systemGray3) : Color(UIColor.systemBackground)))
+                        : (isSpecial ? KeyCapColors.specialBackground : KeyCapColors.regularBackground))
                     .shadow(color: .black.opacity(0.18), radius: 0.5, x: 0, y: 1)
             )
     }
@@ -863,7 +887,7 @@ private struct KeyCapSurface: View {
             RoundedRectangle(cornerRadius: 6)
                 .fill(highlighted
                     ? Color.accentColor.opacity(0.28)
-                    : (isSpecial ? Color(UIColor.systemGray3) : Color(UIColor.systemBackground)))
+                    : (isSpecial ? KeyCapColors.specialBackground : KeyCapColors.regularBackground))
                 .shadow(color: .black.opacity(0.18), radius: 0.5, x: 0, y: 1)
             Text(label)
                 .font(.system(size: label.count > 2 ? 14 : 18, weight: .regular))
