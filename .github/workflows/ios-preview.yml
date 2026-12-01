@@ -87,7 +87,7 @@ jobs:
       - name: Build host MeltypeNative dylib & run Swift unit + E2E smoke tests
         run: |
           bash ios/tools/build-meltype-native.sh --host
-          HOST_LIB="$(find ios/build -name 'MeltypeNative.dylib' -print -quit)"
+          HOST_LIB="$(find ios/build -maxdepth 2 -type f -name 'MeltypeNative.dylib' -print -quit)"
           test -f "$HOST_LIB"
           swift test --package-path ios/MeltypeCoreKit
           MELTYPE_NATIVE_LIB="$PWD/$HOST_LIB" swift run --package-path ios/MeltypeCoreKit MeltypeCoreSmokeRunner

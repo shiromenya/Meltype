@@ -52,6 +52,7 @@ make_framework() {
 </dict>
 </plist>
 EOF
+  codesign --force --sign - "$fw_dir"
 }
 
 if [[ "$MODE" == "--host" ]]; then
