@@ -109,17 +109,23 @@ struct MeltypeCoreKitTests {
     func spaceGestureBehavior() {
         var tracker = SpaceGestureTracker(stepPoints: 10.0)
         tracker.begin(x: 100, y: 50, timeMs: 0)
-        #expect(tracker.activateLongPress(timeMs: 300))
-        #expect(tracker.move(x: 125, y: 52) == 2)
-        #expect(tracker.move(x: 112, y: 52) == -1)
-        #expect(tracker.end() == .consumedHorizontalSlide)
+        let activated = tracker.activateLongPress(timeMs: 300)
+        let stepRight = tracker.move(x: 125, y: 52)
+        let stepLeft = tracker.move(x: 112, y: 52)
+        let slideOutcome = tracker.end()
+        #expect(activated)
+        #expect(stepRight == 2)
+        #expect(stepLeft == -1)
+        #expect(slideOutcome == .consumedHorizontalSlide)
 
         tracker.begin(x: 100, y: 50, timeMs: 1000)
         _ = tracker.move(x: 102, y: 20)
-        #expect(tracker.end() == .verticalLanguageSwipe)
+        let verticalOutcome = tracker.end()
+        #expect(verticalOutcome == .verticalLanguageSwipe)
 
         tracker.begin(x: 100, y: 50, timeMs: 2000)
-        #expect(tracker.end() == .normalTap)
+        let tapOutcome = tracker.end()
+        #expect(tapOutcome == .normalTap)
     }
 
     @MainActor
