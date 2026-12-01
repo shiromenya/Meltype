@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Meltype Contributors
 #
-# iOS 向けインプロセス Mozc C ブリッジ。converter/BUILD.bazel の末尾に追加してビルドする。
+# iOS 向けインプロセス Mozc C ブリッジと単一静的アーカイブ定義。
+# build-mozc-ios.sh が converter/BUILD.bazel の先頭に load を足し、末尾にこの定義を追加する。
 mozc_cc_library(
     name = "meltype_mozc_ios",
     srcs = ["meltype_mozc_ios.cc"],
@@ -25,4 +26,11 @@ mozc_cc_library(
         "@com_google_absl//absl/strings",
     ],
     alwayslink = 1,
+)
+
+apple_static_library(
+    name = "meltype_mozc_ios_archive",
+    minimum_os_version = "16.0",
+    platform_type = "ios",
+    deps = [":meltype_mozc_ios"],
 )

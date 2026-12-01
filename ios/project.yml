@@ -21,6 +21,7 @@ settings:
     SWIFT_VERSION: "6.0"
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     TARGETED_DEVICE_FAMILY: "1,2"
+    GENERATE_INFOPLIST_FILE: NO
 
 packages:
   MeltypeCoreKit:
@@ -35,13 +36,11 @@ targets:
         excludes:
           - Info.plist
           - "*.entitlements"
-    info:
-      path: MeltypeApp/Info.plist
-    entitlements:
-      path: MeltypeApp/MeltypeApp.entitlements
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.meltype.ios
+        INFOPLIST_FILE: MeltypeApp/Info.plist
+        CODE_SIGN_ENTITLEMENTS: MeltypeApp/MeltypeApp.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Automatic
         LD_RUNPATH_SEARCH_PATHS:
@@ -63,13 +62,11 @@ targets:
         excludes:
           - Info.plist
           - "*.entitlements"
-    info:
-      path: MeltypeKeyboard/Info.plist
-    entitlements:
-      path: MeltypeKeyboard/MeltypeKeyboard.entitlements
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.meltype.ios.keyboard
+        INFOPLIST_FILE: MeltypeKeyboard/Info.plist
+        CODE_SIGN_ENTITLEMENTS: MeltypeKeyboard/MeltypeKeyboard.entitlements
         APPLICATION_EXTENSION_API_ONLY: YES
         CODE_SIGN_STYLE: Automatic
         LD_RUNPATH_SEARCH_PATHS:

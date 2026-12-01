@@ -461,7 +461,9 @@ final class KeyboardPresentationModel: ObservableObject {
 
     private static func initializeBundledMozcIfPresent(userProfileDir: String) {
         typealias MozcInitFn = @convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32
-        guard let mozcDataPath = Bundle.main.path(forResource: "mozc", ofType: "data"),
+        let extBundle = Bundle(for: KeyboardViewController.self)
+        guard let mozcDataPath = extBundle.path(forResource: "mozc", ofType: "data")
+                ?? Bundle.main.path(forResource: "mozc", ofType: "data"),
               let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2),
               let sym = dlsym(rtldDefault, "meltype_mozc_ios_init") else {
             return

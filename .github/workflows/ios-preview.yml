@@ -127,14 +127,15 @@ jobs:
           mkdir -p ios/build/artifact
           ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" ios/build/artifact/MeltypeApp-iphonesimulator.zip
 
-      - name: Cache Mozc iOS build
+      - name: Restore Mozc iOS build cache
+        id: mozc-cache-restore
         if: ${{ !contains(github.event.head_commit.message, '[skip-mozc]') && (github.event_name != 'workflow_dispatch' || inputs.include_mozc == true) }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/bazel-cache-ios
             ~/mozc-ios/src/third_party_cache
-          key: mozc-ios-arm64-${{ runner.arch }}-${{ hashFiles('ios/mozc/MOZC_COMMIT') }}-${{ hashFiles('ios/mozc/*.cc', 'ios/mozc/BUILD.fragment') }}
+          key: mozc-ios-arm64-${{ runner.arch }}-${{ hashFiles('ios/mozc/MOZC_COMMIT') }}-${{ hashFiles('ios/mozc/*.cc', 'ios/mozc/BUILD.fragment', 'ios/tools/build-mozc-ios.sh') }}
           restore-keys: |
             mozc-ios-arm64-${{ runner.arch }}-${{ hashFiles('ios/mozc/MOZC_COMMIT') }}-
 
@@ -157,6 +158,15 @@ jobs:
           esac
           chmod +x "$HOME/tools/bazelisk"
           BAZEL="$HOME/tools/bazelisk" bash ios/tools/build-mozc-ios.sh "$HOME/mozc-ios" "$HOME/bazel-cache-ios" arm64
+
+      - name: Save Mozc iOS build cache
+        if: ${{ always() && !contains(github.event.head_commit.message, '[skip-mozc]') && (github.event_name != 'workflow_dispatch' || inputs.include_mozc == true) && steps.mozc-cache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/bazel-cache-ios
+            ~/mozc-ios/src/third_party_cache
+          key: ${{ steps.mozc-cache-restore.outputs.cache-primary-key }}
 
       - name: Build unsigned device app (iphoneos arm64) and package .ipa
         run: |
@@ -188,18 +198,21 @@ jobs:
           test -d "$APP_PATH"
           test -d "$APP_PATH/PlugIns/MeltypeKeyboard.appex"
           test -d "$APP_PATH/Frameworks/MeltypeNative.framework"
+          # Verify NSExtension was preserved in MeltypeKeyboard.appex/Info.plist (prevents IXErrorDomain Code=17 on install)
+          EXT_ID="$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$APP_PATH/PlugIns/MeltypeKeyboard.appex/Info.plist")"
+          test "$EXT_ID" = "com.apple.keyboard-service"
           if [[ "$USE_MOZC" == "true" ]]; then
             test -f "$APP_PATH/PlugIns/MeltypeKeyboard.appex/mozc.data"
           fi
 
           rm -rf build/ipa-stage
           mkdir -p build/ipa-stage/Payload build/artifact
-          cp -R "$APP_PATH" build/ipa-stage/Payload/MeltypeApp.app
+          ditto "$APP_PATH" build/ipa-stage/Payload/MeltypeApp.app
           IPA_NAME="Meltype-ios-unsigned.ipa"
           if [[ "$USE_MOZC" == "true" ]]; then
             IPA_NAME="Meltype-ios-mozc-unsigned.ipa"
           fi
-          (cd build/ipa-stage && zip -qr "../artifact/$IPA_NAME" Payload)
+          (cd build/ipa-stage && zip -qry "../artifact/$IPA_NAME" Payload)
           ls -lh "build/artifact/$IPA_NAME"
 
       - name: Upload iOS preview artifacts (Simulator .zip & Unsigned Device .ipa)
