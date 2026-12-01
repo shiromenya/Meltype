@@ -148,6 +148,16 @@ final class KeyboardPresentationModel: ObservableObject {
         sendToCore(session: session, eventJSON: event)
     }
 
+    func handleDisappear() {
+        if let session, adapter.isComposing {
+            let event = ImeEventFactory.committedByApp(field: currentFacts(), focusLeft: true)
+            _ = session.handle(eventJSON: event)
+        }
+        adapter.clear()
+        candidateBar.candidates = []
+        candidateBar.selectedIndex = nil
+    }
+
     func performAction(_ action: KeyAction) {
         triggerHapticIfEnabled()
         switch action {
@@ -457,6 +467,11 @@ public final class KeyboardViewController: UIInputViewController {
         ])
         hc.didMove(toParent: self)
         self.hostingController = hc
+    }
+
+    override public func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        model.handleDisappear()
     }
 
     override public func textWillChange(_ textInput: UITextInput?) {

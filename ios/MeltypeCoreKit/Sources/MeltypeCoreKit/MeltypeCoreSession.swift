@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Meltype Contributors
 
 import CMeltypeBridge
+import Darwin
 import Foundation
 
 /// C のワーカーから通知を受け取るためのグローバル登録口。
@@ -39,24 +40,26 @@ private let fallbackMozcCallback: meltype_mozc_callback_t = { requestPtr in
     return cmeltype_strdup_utf8("")
 }
 
-/// Meltype.Core (NativeAOT) のプロセス初期化と ImeHost セッションを管理する。
-public final class MeltypeCoreSession {
-    private static let initLock = NSLock()
-    private static var runtimeInitialized = false
-    private static var configuredDataDirectory: String?
+/// Swift 6 厳密並行性チェックに適合させるためのプロセス全体初期化状態ホルダー。
+private final class ProcessRuntimeState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var runtimeInitialized = false
+    private var configuredDataDirectory: String?
 
-    private var handle: UnsafeMutableRawPointer?
+    var isInitialized: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return runtimeInitialized
+    }
 
-    public var isAvailable: Bool { handle != nil }
-
-    /// プロセス内で一度だけ MELTYPE_DATA_DIR と Core ランタイムを初期化する。
-    public static func initializeProcessIfNeeded(
+    func initializeIfNeeded(
         dataDirectoryURL: URL,
-        explicitLibraryPath: String? = nil,
-        mozcCallback: meltype_mozc_callback_t? = nil
+        explicitLibraryPath: String?,
+        mozcCallback: meltype_mozc_callback_t?,
+        resolveLinkedMozc: () -> meltype_mozc_callback_t?
     ) -> Bool {
-        initLock.lock()
-        defer { initLock.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
 
         if runtimeInitialized {
             return true
@@ -79,7 +82,7 @@ public final class MeltypeCoreSession {
         }
         guard loaded else { return false }
 
-        let cb = mozcCallback ?? resolveLinkedMozcCallback() ?? fallbackMozcCallback
+        let cb = mozcCallback ?? resolveLinkedMozc() ?? fallbackMozcCallback
         guard cmeltype_inprocess_init(cb) != 0 else {
             return false
         }
@@ -87,13 +90,36 @@ public final class MeltypeCoreSession {
         runtimeInitialized = true
         return true
     }
+}
+
+/// Meltype.Core (NativeAOT) のプロセス初期化と ImeHost セッションを管理する。
+public final class MeltypeCoreSession {
+    private static let processState = ProcessRuntimeState()
+
+    private var handle: UnsafeMutableRawPointer?
+
+    public var isAvailable: Bool { handle != nil }
+
+    /// プロセス内で一度だけ MELTYPE_DATA_DIR と Core ランタイムを初期化する。
+    public static func initializeProcessIfNeeded(
+        dataDirectoryURL: URL,
+        explicitLibraryPath: String? = nil,
+        mozcCallback: meltype_mozc_callback_t? = nil
+    ) -> Bool {
+        processState.initializeIfNeeded(
+            dataDirectoryURL: dataDirectoryURL,
+            explicitLibraryPath: explicitLibraryPath,
+            mozcCallback: mozcCallback,
+            resolveLinkedMozc: resolveLinkedMozcCallback
+        )
+    }
 
     public static func setConversionReadyHandler(_ handler: (@Sendable () -> Void)?) {
         ConversionReadyHub.shared.setHandler(handler)
     }
 
     public init() {
-        if Self.runtimeInitialized {
+        if Self.processState.isInitialized {
             self.handle = cmeltype_ime_create()
         }
     }
