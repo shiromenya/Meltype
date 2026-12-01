@@ -30,3 +30,7 @@ targets:
           - "$(PROJECT_DIR)/MozcResources/libMeltypeMozc.a"
           - "-lc++"
           - "-lz"
+          - "-framework"
+          - "Foundation"
+          - "-framework"
+          - "UIKit"

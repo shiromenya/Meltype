@@ -54,7 +54,14 @@ DATA_FILE="$("$BAZEL_BIN" cquery --config oss_macos "${COMMON_OPTS[@]}" //data_m
 cp -f "$DATA_FILE" "$OUT/mozc.data"
 
 echo "== 2/3 Building meltype_mozc_ios (iOS $IOS_CPU) =="
-IOS_OPTS=(--config oss_ios --ios_minimum_os=16.0 --ios_multi_cpus="$IOS_CPU" "${COMMON_OPTS[@]}")
+IOS_OPTS=(
+  --noenable_platform_specific_config
+  --config=macos_env
+  --define=TARGET=ios
+  "--platforms=@build_bazel_apple_support//platforms:ios_${IOS_CPU}"
+  --ios_minimum_os=16.0
+  "${COMMON_OPTS[@]}"
+)
 "$BAZEL_BIN" build "${IOS_OPTS[@]}" //converter:meltype_mozc_ios
 
 echo "== 3/3 Merging transitive static archives into libMeltypeMozc.a =="
