@@ -636,7 +636,7 @@ struct KeyboardRootView: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                VStack(spacing: isPad ? 10 : 6) {
+                VStack(spacing: isPad ? 8 : 5) {
                     CandidateBarView(
                         state: candidateBar,
                         isPadStyle: isPad,
@@ -667,9 +667,9 @@ struct KeyboardRootView: View {
                         )
                     }
                 }
-                .padding(.horizontal, isPad ? 12 : 4)
-                .padding(.top, isPad ? 8 : 5)
-                .padding(.bottom, isPad ? 12 : 6)
+                .padding(.horizontal, isPad ? 9 : 4)
+                .padding(.top, isPad ? 4 : 4)
+                .padding(.bottom, isPad ? 10 : 6)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -687,10 +687,10 @@ private struct CandidateBarView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: isPadStyle ? 4 : 6) {
                     if state.candidates.isEmpty {
-                        let base = state.isJapaneseMode ? "あ Meltype" : "A Meltype"
-                        let label = state.mozcDiagnostic.map { "\(base) (\($0))" } ?? base
-                        Text(label)
-                            .font(.system(size: isPadStyle ? 14 : 12, weight: .medium))
+                        let base = state.isJapaneseMode ? "あ" : "A"
+                        let title = state.mozcDiagnostic.map { "\(base)  Meltype (\($0))" } ?? "\(base)  Meltype"
+                        Text(title)
+                            .font(.system(size: isPadStyle ? 13 : 12, weight: .regular))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
@@ -700,13 +700,19 @@ private struct CandidateBarView: View {
                                 onSelect(choice)
                             } label: {
                                 Text(choice.label)
-                                    .font(.system(size: isPadStyle ? 18 : 16))
+                                    .font(.system(size: isPadStyle ? 18 : 16, weight: idx == state.selectedIndex ? .medium : .regular))
                                     .foregroundStyle(.primary)
                                     .padding(.horizontal, isPadStyle ? 14 : 11)
                                     .padding(.vertical, 6)
                                     .background(
-                                        RoundedRectangle(cornerRadius: 6)
-                                            .fill(idx == state.selectedIndex ? Color.accentColor.opacity(0.22) : Color.clear)
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .fill(idx == state.selectedIndex ? KeyCapColors.regularBackground : Color.clear)
+                                            .shadow(
+                                                color: idx == state.selectedIndex ? KeyCapColors.keyShadow : Color.clear,
+                                                radius: 0,
+                                                x: 0,
+                                                y: 1
+                                            )
                                     )
                             }
                             .buttonStyle(.plain)
@@ -714,7 +720,7 @@ private struct CandidateBarView: View {
 
                             if idx + 1 < state.candidates.count {
                                 Rectangle()
-                                    .fill(Color.secondary.opacity(0.25))
+                                    .fill(Color.secondary.opacity(0.22))
                                     .frame(width: 1, height: 18)
                             }
                         }
@@ -779,10 +785,10 @@ private struct KeyGridView: View {
 
     var body: some View {
         let isPad = spec.isPadStyle
-        VStack(spacing: isPad ? 12 : 10) {
+        VStack(spacing: isPad ? 10 : 9) {
             ForEach(Array(spec.rowSpecs.enumerated()), id: \.offset) { _, rowSpec in
                 WeightedKeyRowLayout(
-                    spacing: isPad ? 10 : 6,
+                    spacing: isPad ? 8 : 6,
                     leadingIndentWeight: rowSpec.leadingIndentWeight,
                     trailingIndentWeight: rowSpec.trailingIndentWeight
                 ) {
@@ -856,21 +862,23 @@ private struct FlickablePadKeyView: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 8)
+            RoundedRectangle(cornerRadius: KeyCapColors.padCornerRadius, style: .continuous)
                 .fill(isHighlighted ? KeyCapColors.pressedRegularBackground : KeyCapColors.regularBackground)
-                .shadow(color: KeyCapColors.keyShadow, radius: 0.4, x: 0, y: 1)
+                .shadow(color: KeyCapColors.keyShadow, radius: 0, x: 0, y: 1)
 
-            VStack(spacing: 2) {
+            VStack(spacing: 0) {
                 Text(secondaryLabel)
-                    .font(.system(size: isFlickingDown ? 15 : 12, weight: isFlickingDown ? .semibold : .regular))
+                    .font(.system(size: isFlickingDown ? 16 : 12, weight: isFlickingDown ? .medium : .regular))
                     .foregroundStyle(isFlickingDown ? Color.primary : KeyCapColors.secondaryLabel)
                     .lineLimit(1)
+                Spacer(minLength: 0)
                 Text(mainLabel)
-                    .font(.system(size: 23, weight: .regular))
-                    .foregroundStyle(isFlickingDown ? Color.secondary.opacity(0.45) : Color.primary)
+                    .font(.system(size: 24, weight: .light))
+                    .foregroundStyle(isFlickingDown ? Color.secondary.opacity(0.4) : Color.primary)
                     .lineLimit(1)
             }
-            .padding(.vertical, 4)
+            .padding(.top, 5)
+            .padding(.bottom, 7)
         }
         .contentShape(Rectangle())
         .gesture(
@@ -991,21 +999,21 @@ private struct StandardKeyView: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: isPadStyle ? 8 : 5)
+            RoundedRectangle(cornerRadius: isPadStyle ? KeyCapColors.padCornerRadius : KeyCapColors.phoneCornerRadius, style: .continuous)
                 .fill(fillColor)
-                .shadow(color: KeyCapColors.keyShadow, radius: 0.4, x: 0, y: 1)
+                .shadow(color: KeyCapColors.keyShadow, radius: 0, x: 0, y: 1)
 
             if let symbol = sfSymbolName {
                 Image(systemName: symbol)
-                    .font(.system(size: isPadStyle ? 20 : 17, weight: .regular))
+                    .font(.system(size: isPadStyle ? 21 : 17, weight: .light))
                     .foregroundStyle(.primary)
             } else {
                 Text(displayLabel)
                     .font(.system(
                         size: isPadStyle
                             ? (displayLabel.count > 2 ? 16 : 22)
-                            : (displayLabel.count > 2 ? 14 : 19),
-                        weight: .regular
+                            : (displayLabel.count > 2 ? 14 : 20),
+                        weight: isSpecial ? .regular : .light
                     ))
                     .foregroundStyle(.primary)
             }
@@ -1053,38 +1061,45 @@ private struct StandardKeyView: View {
 private enum KeyCapColors {
     /// 素早いタップでも押下時の灰色が視認できるよう、離した直後に維持する時間 (ms)。
     static let pressHighlightHoldMs = 75
+    /// Apple 純正 iPad / iPhone キートップの角丸半径。
+    static let padCornerRadius: CGFloat = 6
+    static let phoneCornerRadius: CGFloat = 5
 
     static let keyboardBackground = Color(UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(white: 0.17, alpha: 1.0)
-            : UIColor(red: 0.82, green: 0.835, blue: 0.855, alpha: 1.0)
+            ? UIColor(white: 0.165, alpha: 1.0)
+            : UIColor(red: 0.835, green: 0.847, blue: 0.871, alpha: 1.0)
     })
 
     static let regularBackground = Color(UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(white: 0.42, alpha: 1.0)
+            ? UIColor(white: 0.41, alpha: 1.0)
             : UIColor.white
     })
 
     static let pressedRegularBackground = Color(UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(white: 0.25, alpha: 1.0)
-            : UIColor(red: 0.64, green: 0.66, blue: 0.70, alpha: 1.0)
+            ? UIColor(white: 0.24, alpha: 1.0)
+            : UIColor(red: 0.66, green: 0.682, blue: 0.722, alpha: 1.0)
     })
 
     static let specialBackground = Color(UIColor { trait in
         trait.userInterfaceStyle == .dark
             ? UIColor(white: 0.27, alpha: 1.0)
-            : UIColor(red: 0.675, green: 0.695, blue: 0.735, alpha: 1.0)
+            : UIColor(red: 0.685, green: 0.706, blue: 0.745, alpha: 1.0)
     })
 
     static let secondaryLabel = Color(UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(white: 0.75, alpha: 1.0)
-            : UIColor(white: 0.52, alpha: 1.0)
+            ? UIColor(white: 0.74, alpha: 1.0)
+            : UIColor(white: 0.56, alpha: 1.0)
     })
 
-    static let keyShadow = Color.black.opacity(0.28)
+    static let keyShadow = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(white: 0.0, alpha: 0.52)
+            : UIColor(red: 0.48, green: 0.50, blue: 0.54, alpha: 0.62)
+    })
 }
 
 private struct SpaceKeyView: View {
@@ -1241,12 +1256,12 @@ private struct KeyCapSurface: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: isPadStyle ? 8 : 5)
+            RoundedRectangle(cornerRadius: isPadStyle ? KeyCapColors.padCornerRadius : KeyCapColors.phoneCornerRadius, style: .continuous)
                 .fill(fillColor)
-                .shadow(color: KeyCapColors.keyShadow, radius: 0.4, x: 0, y: 1)
+                .shadow(color: KeyCapColors.keyShadow, radius: 0, x: 0, y: 1)
             if let symbolName {
                 Image(systemName: symbolName)
-                    .font(.system(size: isPadStyle ? 20 : 17, weight: .regular))
+                    .font(.system(size: isPadStyle ? 21 : 17, weight: .light))
                     .foregroundStyle(.primary)
             } else {
                 Text(label)
@@ -1295,14 +1310,28 @@ private struct EmojiKeyboardPanel: View {
 
             HStack {
                 Button("あa / ABC", action: onClose)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Color(UIColor.systemGray3)))
-                Spacer()
-                Button("⌫", action: onDelete)
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundStyle(.primary)
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Color(UIColor.systemGray3)))
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(KeyCapColors.specialBackground)
+                            .shadow(color: KeyCapColors.keyShadow, radius: 0, x: 0, y: 1)
+                    )
+                Spacer()
+                Button(action: onDelete) {
+                    Image(systemName: "delete.left")
+                        .font(.system(size: 18, weight: .light))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(KeyCapColors.specialBackground)
+                                .shadow(color: KeyCapColors.keyShadow, radius: 0, x: 0, y: 1)
+                        )
+                }
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 6)
