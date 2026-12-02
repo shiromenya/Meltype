@@ -5,6 +5,9 @@ import CMeltypeBridge
 import Darwin
 import Foundation
 
+/// Core の変換スレッドから呼ばれるインプロセス Mozc コールバック型。
+public typealias MozcRequestCallback = @convention(c) (UnsafePointer<UInt8>?) -> UnsafeMutablePointer<UInt8>?
+
 /// C のワーカーから通知を受け取るためのグローバル登録口。
 private final class ConversionReadyHub: @unchecked Sendable {
     static let shared = ConversionReadyHub()
@@ -124,7 +127,7 @@ public final class MeltypeCoreSession {
     public static func initializeProcessIfNeeded(
         dataDirectoryURL: URL,
         explicitLibraryPath: String? = nil,
-        mozcCallback: meltype_mozc_callback_t? = nil
+        mozcCallback: MozcRequestCallback? = nil
     ) -> Bool {
         processState.initializeIfNeeded(
             dataDirectoryURL: dataDirectoryURL,

@@ -6,6 +6,21 @@ import MeltypeCoreKit
 import SwiftUI
 import UIKit
 
+#if MELTYPE_HAS_MOZC
+@_silgen_name("meltype_mozc_ios_init")
+private func c_meltype_mozc_ios_init(_ mozcDataPath: UnsafePointer<CChar>?, _ userProfileDir: UnsafePointer<CChar>?) -> Int32
+
+@_silgen_name("meltype_mozc_ios_request")
+private func c_meltype_mozc_ios_request(_ requestUTF8: UnsafePointer<UInt8>?) -> UnsafeMutablePointer<UInt8>?
+
+@_silgen_name("meltype_mozc_ios_last_error")
+private func c_meltype_mozc_ios_last_error() -> UnsafePointer<CChar>?
+
+private let linkedMozcCallback: MozcRequestCallback = { req in
+    c_meltype_mozc_ios_request(req)
+}
+#endif
+
 @MainActor
 private final class UITextDocumentProxyWrapper: TextDocumentProxyControlling {
     weak var controller: UIInputViewController?
@@ -53,6 +68,7 @@ final class CandidateBarState: ObservableObject {
     @Published var candidates: [CandidateChoice] = []
     @Published var selectedIndex: Int?
     @Published var isJapaneseMode: Bool = true
+    @Published var mozcDiagnostic: String?
 }
 
 /// キーボード配列・表示モードの状態。レイアウトや Shift が変わったときだけ更新する。
@@ -90,9 +106,14 @@ final class KeyboardPresentationModel: ObservableObject {
 
         let hasFullAccess = controller.hasFullAccess
         let dataDir = CoreConfig.resolveDataDirectory(hasFullAccess: hasFullAccess)
+        try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
 
-        Self.initializeBundledMozcIfPresent(userProfileDir: dataDir.path)
-        let ok = MeltypeCoreSession.initializeProcessIfNeeded(dataDirectoryURL: dataDir)
+        let (mozcCallback, mozcDiag) = Self.initializeBundledMozcIfPresent(userProfileDir: dataDir.path)
+        candidateBar.mozcDiagnostic = mozcDiag
+        let ok = MeltypeCoreSession.initializeProcessIfNeeded(
+            dataDirectoryURL: dataDir,
+            mozcCallback: mozcCallback
+        )
         if ok {
             let created = MeltypeCoreSession()
             if created.isAvailable {
@@ -459,21 +480,42 @@ final class KeyboardPresentationModel: ObservableObject {
         }
     }
 
-    private static func initializeBundledMozcIfPresent(userProfileDir: String) {
-        typealias MozcInitFn = @convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32
+    private static func initializeBundledMozcIfPresent(userProfileDir: String) -> (MozcRequestCallback?, String?) {
         let extBundle = Bundle(for: KeyboardViewController.self)
         guard let mozcDataPath = extBundle.path(forResource: "mozc", ofType: "data")
-                ?? Bundle.main.path(forResource: "mozc", ofType: "data"),
-              let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2),
+                ?? Bundle.main.path(forResource: "mozc", ofType: "data") else {
+            #if MELTYPE_HAS_MOZC
+            return (nil, "mozc.dataなし")
+            #else
+            return (nil, nil)
+            #endif
+        }
+
+        #if MELTYPE_HAS_MOZC
+        let rc: Int32 = mozcDataPath.withCString { dataPtr in
+            userProfileDir.withCString { profilePtr in
+                c_meltype_mozc_ios_init(dataPtr, profilePtr)
+            }
+        }
+        if rc != 0 {
+            return (linkedMozcCallback, nil)
+        }
+        let err = c_meltype_mozc_ios_last_error().map { String(cString: $0) } ?? "init失敗"
+        return (nil, err)
+        #else
+        typealias MozcInitFn = @convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32
+        guard let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2),
               let sym = dlsym(rtldDefault, "meltype_mozc_ios_init") else {
-            return
+            return (nil, nil)
         }
         let initFn = unsafeBitCast(sym, to: MozcInitFn.self)
-        _ = mozcDataPath.withCString { dataPtr in
+        let rc = mozcDataPath.withCString { dataPtr in
             userProfileDir.withCString { profilePtr in
                 initFn(dataPtr, profilePtr)
             }
         }
+        return rc != 0 ? (nil, nil) : (nil, "init失敗")
+        #endif
     }
 }
 
@@ -640,7 +682,9 @@ private struct CandidateBarView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 if state.candidates.isEmpty {
-                    Text(state.isJapaneseMode ? "あ Meltype" : "A Meltype")
+                    let base = state.isJapaneseMode ? "あ Meltype" : "A Meltype"
+                    let label = state.mozcDiagnostic.map { "\(base) (\($0))" } ?? base
+                    Text(label)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 10)

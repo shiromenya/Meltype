@@ -24,6 +24,9 @@ targets:
         buildPhase: resources
     settings:
       base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS:
+          - "$(inherited)"
+          - "MELTYPE_HAS_MOZC"
         OTHER_LDFLAGS:
           - "$(inherited)"
           - "-force_load"

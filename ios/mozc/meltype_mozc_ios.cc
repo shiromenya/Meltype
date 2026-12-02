@@ -158,6 +158,7 @@ class IosMozcHelper {
 
 std::mutex g_mutex;
 std::unique_ptr<IosMozcHelper> g_helper;
+std::string g_last_error;
 
 uint8_t* MallocString(const std::string& s) {
   auto* buf = static_cast<uint8_t*>(std::malloc(s.size() + 1));
@@ -169,9 +170,20 @@ uint8_t* MallocString(const std::string& s) {
 
 }  // namespace
 
-extern "C" int32_t meltype_mozc_ios_init(const char* mozc_data_path,
-                                         const char* user_profile_dir) {
-  if (!mozc_data_path || mozc_data_path[0] == '\0') return 0;
+#define MELTYPE_EXPORT __attribute__((visibility("default"))) __attribute__((used))
+
+extern "C" MELTYPE_EXPORT const char* meltype_mozc_ios_last_error(void) {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  return g_last_error.c_str();
+}
+
+extern "C" MELTYPE_EXPORT int32_t meltype_mozc_ios_init(const char* mozc_data_path,
+                                                        const char* user_profile_dir) {
+  if (!mozc_data_path || mozc_data_path[0] == '\0') {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_last_error = "empty mozc_data_path";
+    return 0;
+  }
   std::lock_guard<std::mutex> lock(g_mutex);
   if (g_helper) return 1;
 
@@ -180,21 +192,24 @@ extern "C" int32_t meltype_mozc_ios_init(const char* mozc_data_path,
   }
   auto dm = mozc::DataManager::CreateFromFile(mozc_data_path);
   if (!dm.ok()) {
+    g_last_error = std::string("DataManager: ") + std::string(dm.status().message());
     std::fprintf(stderr, "[MeltypeMozc] DataManager::CreateFromFile failed: %s\n",
-                 std::string(dm.status().message()).c_str());
+                 g_last_error.c_str());
     return 0;
   }
   auto engine = mozc::Engine::CreateEngine(std::move(*dm));
   if (!engine.ok()) {
+    g_last_error = std::string("Engine: ") + std::string(engine.status().message());
     std::fprintf(stderr, "[MeltypeMozc] Engine::CreateEngine failed: %s\n",
-                 std::string(engine.status().message()).c_str());
+                 g_last_error.c_str());
     return 0;
   }
   g_helper = std::make_unique<IosMozcHelper>(*std::move(engine));
+  g_last_error.clear();
   return 1;
 }
 
-extern "C" uint8_t* meltype_mozc_ios_request(const uint8_t* request_utf8) {
+extern "C" MELTYPE_EXPORT uint8_t* meltype_mozc_ios_request(const uint8_t* request_utf8) {
   if (!request_utf8) return nullptr;
   std::lock_guard<std::mutex> lock(g_mutex);
   if (!g_helper) return MallocString("");
