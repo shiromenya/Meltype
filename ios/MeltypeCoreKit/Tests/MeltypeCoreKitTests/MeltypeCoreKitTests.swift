@@ -99,12 +99,17 @@ struct MeltypeCoreKitTests {
 
         let sym2 = KeyLayouts.symbols2(needsGlobeKey: false, origin: .qwerty)
         #expect(sym2.rows[2].contains(where: { $0.action == .switchLayout(.symbols) }))
-        #expect(sym2.rows[3].first?.label == "ABC")
+        #expect(sym2.rows[3].first?.label == "abc")
 
         let searchRomaji = KeyLayouts.layout(for: .romaji, needsGlobeKey: false, enterLabel: ReturnKeyLabel.search.rawValue)
         #expect(searchRomaji.rows[3].last?.label == "検索")
 
         let ipadRomaji = KeyLayouts.layout(for: .romaji, needsGlobeKey: true, includeDismissKey: true)
+        #expect(ipadRomaji.isPadStyle)
+        #expect(ipadRomaji.rows[0].first?.secondaryLabel == "1")
+        #expect(ipadRomaji.rows[0].last?.action == .delete)
+        #expect(ipadRomaji.rows[1].last?.action == .enter)
+        #expect(ipadRomaji.rows[2].last?.label == "ー")
         #expect(ipadRomaji.rows[3].last?.action == .dismissKeyboard)
     }
 

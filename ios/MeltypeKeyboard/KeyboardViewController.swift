@@ -592,7 +592,11 @@ public final class KeyboardViewController: UIInputViewController {
 
     private static func preferredHeight(for size: CGSize) -> CGFloat {
         if isPadFullWidth(for: size) {
-            return 300
+            // iPad 純正キーボード準拠: 横向き 360pt / 縦向き 324pt
+            if size.width >= 900 || (size.width > 0 && size.height > 0 && size.width > size.height) {
+                return 360
+            }
+            return 324
         }
         if size.width > 0 && size.height > 0 && size.width > size.height {
             return 196
@@ -625,69 +629,76 @@ struct KeyboardRootView: View {
     let candidateBar: CandidateBarState
 
     var body: some View {
-        if model.coreError {
-            FallbackKeyboardView(
-                needsGlobeKey: model.needsGlobeKey,
-                onSwitchKeyboard: { model.performAction(.nextInputMode) },
-                onRetry: {
-                    if let vc = model.hostController {
-                        model.attach(to: vc)
+        let isPad = model.showDismissKey
+        Group {
+            if model.coreError {
+                FallbackKeyboardView(
+                    needsGlobeKey: model.needsGlobeKey,
+                    onSwitchKeyboard: { model.performAction(.nextInputMode) },
+                    onRetry: {
+                        if let vc = model.hostController {
+                            model.attach(to: vc)
+                        }
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                VStack(spacing: isPad ? 8 : 5) {
+                    CandidateBarView(
+                        state: candidateBar,
+                        isPadStyle: isPad,
+                        onSelect: { model.selectCandidate($0) }
+                    )
+
+                    if model.showingEmoji {
+                        EmojiKeyboardPanel(
+                            recents: model.recentEmojis,
+                            onSelectEmoji: { model.insertEmoji($0) },
+                            onClose: { model.performAction(.emoji) },
+                            onDelete: { model.performAction(.delete) }
+                        )
+                    } else {
+                        KeyGridView(
+                            spec: KeyLayouts.layout(
+                                for: model.currentLayout,
+                                needsGlobeKey: model.needsGlobeKey,
+                                originLetterLayout: model.originLetterLayout,
+                                enterLabel: model.enterLabel,
+                                includeDismissKey: isPad
+                            ),
+                            shiftMode: model.shiftMode,
+                            onAction: { model.performAction($0) },
+                            onSecondaryText: { model.performAction(.text($0)) },
+                            onSpaceSlide: { model.handleSpaceHorizontalSteps($0) },
+                            onSpaceVerticalSwipe: { model.toggleLanguageMode() }
+                        )
                     }
                 }
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            VStack(spacing: 4) {
-                CandidateBarView(
-                    state: candidateBar,
-                    onSelect: { model.selectCandidate($0) }
-                )
-
-                if model.showingEmoji {
-                    EmojiKeyboardPanel(
-                        recents: model.recentEmojis,
-                        onSelectEmoji: { model.insertEmoji($0) },
-                        onClose: { model.performAction(.emoji) },
-                        onDelete: { model.performAction(.delete) }
-                    )
-                } else {
-                    KeyGridView(
-                        spec: KeyLayouts.layout(
-                            for: model.currentLayout,
-                            needsGlobeKey: model.needsGlobeKey,
-                            originLetterLayout: model.originLetterLayout,
-                            enterLabel: model.enterLabel,
-                            includeDismissKey: model.showDismissKey
-                        ),
-                        shiftMode: model.shiftMode,
-                        onAction: { model.performAction($0) },
-                        onSpaceSlide: { model.handleSpaceHorizontalSteps($0) },
-                        onSpaceVerticalSwipe: { model.toggleLanguageMode() }
-                    )
-                }
+                .padding(.horizontal, isPad ? 8 : 3)
+                .padding(.top, isPad ? 6 : 4)
+                .padding(.bottom, isPad ? 8 : 5)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(.horizontal, 3)
-            .padding(.top, 4)
-            .padding(.bottom, 4)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .background(KeyCapColors.keyboardBackground)
     }
 }
 
 private struct CandidateBarView: View {
     @ObservedObject var state: CandidateBarState
+    let isPadStyle: Bool
     let onSelect: (CandidateChoice) -> Void
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
+            HStack(spacing: isPadStyle ? 4 : 6) {
                 if state.candidates.isEmpty {
                     let base = state.isJapaneseMode ? "あ Meltype" : "A Meltype"
                     let label = state.mozcDiagnostic.map { "\(base) (\($0))" } ?? base
                     Text(label)
-                        .font(.caption)
+                        .font(.system(size: isPadStyle ? 14 : 12, weight: .medium))
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                 } else {
                     ForEach(Array(state.candidates.enumerated()), id: \.element.id) { idx, choice in
@@ -695,21 +706,28 @@ private struct CandidateBarView: View {
                             onSelect(choice)
                         } label: {
                             Text(choice.label)
-                                .font(.system(size: 16))
-                                .padding(.horizontal, 12)
+                                .font(.system(size: isPadStyle ? 18 : 16))
+                                .foregroundStyle(.primary)
+                                .padding(.horizontal, isPadStyle ? 14 : 11)
                                 .padding(.vertical, 6)
                                 .background(
                                     RoundedRectangle(cornerRadius: 6)
-                                        .fill(idx == state.selectedIndex ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.12))
+                                        .fill(idx == state.selectedIndex ? Color.accentColor.opacity(0.22) : Color.clear)
                                 )
                         }
                         .buttonStyle(.plain)
+
+                        if idx + 1 < state.candidates.count {
+                            Rectangle()
+                                .fill(Color.secondary.opacity(0.25))
+                                .frame(width: 1, height: 18)
+                        }
                     }
                 }
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 6)
         }
-        .frame(height: 38)
+        .frame(height: isPadStyle ? 42 : 38)
     }
 }
 
@@ -717,20 +735,23 @@ private struct KeyWeightKey: LayoutValueKey {
     static let defaultValue: Double = 1.0
 }
 
-/// GeometryReader を使わず 1 パスでキー幅を配分する軽量 Layout (iOS 16+)。
+/// GeometryReader を使わず 1 パスでキー幅・左インデントを配分する軽量 Layout (iOS 16+)。
 private struct WeightedKeyRowLayout: Layout {
     let spacing: CGFloat
+    let leadingIndentWeight: Double
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 44)
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 48)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard !subviews.isEmpty else { return }
-        let totalWeight = subviews.reduce(0.0) { $0 + $1[KeyWeightKey.self] }
+        let keysWeight = subviews.reduce(0.0) { $0 + $1[KeyWeightKey.self] }
+        let totalWeight = keysWeight + leadingIndentWeight
         let totalSpacing = spacing * CGFloat(max(0, subviews.count - 1))
         let usableWidth = max(0, bounds.width - totalSpacing)
-        var x = bounds.minX
+        let indentWidth = totalWeight > 0 ? usableWidth * CGFloat(leadingIndentWeight / totalWeight) : 0
+        var x = bounds.minX + indentWidth
 
         for subview in subviews {
             let weight = subview[KeyWeightKey.self]
@@ -748,15 +769,20 @@ private struct KeyGridView: View {
     let spec: KeyboardLayoutSpec
     let shiftMode: ShiftMode
     let onAction: (KeyAction) -> Void
+    let onSecondaryText: (String) -> Void
     let onSpaceSlide: (Int) -> Void
     let onSpaceVerticalSwipe: () -> Void
 
     var body: some View {
-        VStack(spacing: 6) {
-            ForEach(Array(spec.rows.enumerated()), id: \.offset) { _, row in
-                WeightedKeyRowLayout(spacing: 5) {
-                    ForEach(row) { key in
-                        keyView(for: key)
+        let isPad = spec.isPadStyle
+        VStack(spacing: isPad ? 10 : 8) {
+            ForEach(Array(spec.rowSpecs.enumerated()), id: \.offset) { _, rowSpec in
+                WeightedKeyRowLayout(
+                    spacing: isPad ? 7 : 5,
+                    leadingIndentWeight: rowSpec.leadingIndentWeight
+                ) {
+                    ForEach(rowSpec.keys) { key in
+                        keyView(for: key, isPadStyle: isPad)
                             .layoutValue(key: KeyWeightKey.self, value: key.widthWeight)
                     }
                 }
@@ -765,11 +791,12 @@ private struct KeyGridView: View {
     }
 
     @ViewBuilder
-    private func keyView(for key: KeySpec) -> some View {
+    private func keyView(for key: KeySpec, isPadStyle: Bool) -> some View {
         switch key.action {
         case .space:
             SpaceKeyView(
                 key: key,
+                isPadStyle: isPadStyle,
                 onTap: { onAction(.space) },
                 onSlide: onSpaceSlide,
                 onVerticalSwipe: onSpaceVerticalSwipe
@@ -777,15 +804,87 @@ private struct KeyGridView: View {
         case .delete:
             RepeatableDeleteKeyView(
                 key: key,
+                isPadStyle: isPadStyle,
                 onDelete: { onAction(.delete) }
             )
         default:
-            StandardKeyView(
-                key: key,
-                shiftMode: shiftMode,
-                onTap: { onAction(key.action) }
-            )
+            if isPadStyle, let secondary = key.secondaryLabel {
+                FlickablePadKeyView(
+                    key: key,
+                    secondaryLabel: secondary,
+                    shiftMode: shiftMode,
+                    onTap: { onAction(key.action) },
+                    onFlickDown: { onSecondaryText(secondary) }
+                )
+            } else {
+                StandardKeyView(
+                    key: key,
+                    shiftMode: shiftMode,
+                    isPadStyle: isPadStyle,
+                    onTap: { onAction(key.action) }
+                )
+            }
         }
+    }
+}
+
+/// iPad 純正風のサブラベル表示＋下フリック入力対応キー。
+private struct FlickablePadKeyView: View {
+    let key: KeySpec
+    let secondaryLabel: String
+    let shiftMode: ShiftMode
+    let onTap: () -> Void
+    let onFlickDown: () -> Void
+
+    @State private var isPressed = false
+    @State private var isFlickingDown = false
+
+    private static let flickThreshold: CGFloat = 18
+
+    private var mainLabel: String {
+        if key.label.count == 1, shiftMode.isUppercase {
+            return key.label.uppercased()
+        }
+        return key.label
+    }
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 8)
+                .fill(isPressed ? KeyCapColors.pressedRegularBackground : KeyCapColors.regularBackground)
+                .shadow(color: KeyCapColors.keyShadow, radius: 0.4, x: 0, y: 1)
+
+            VStack(spacing: 1) {
+                Text(secondaryLabel)
+                    .font(.system(size: isFlickingDown ? 15 : 11, weight: isFlickingDown ? .semibold : .regular))
+                    .foregroundStyle(isFlickingDown ? Color.primary : KeyCapColors.secondaryLabel)
+                    .lineLimit(1)
+                Text(mainLabel)
+                    .font(.system(size: 22, weight: .regular))
+                    .foregroundStyle(isFlickingDown ? Color.secondary.opacity(0.45) : Color.primary)
+                    .lineLimit(1)
+            }
+            .padding(.vertical, 3)
+        }
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    isPressed = true
+                    isFlickingDown = value.translation.height >= Self.flickThreshold
+                }
+                .onEnded { value in
+                    let didFlick = value.translation.height >= Self.flickThreshold
+                    isPressed = false
+                    isFlickingDown = false
+                    if didFlick {
+                        onFlickDown()
+                    } else {
+                        onTap()
+                    }
+                }
+        )
+        .accessibilityLabel(key.accessibilityLabel)
     }
 }
 
@@ -793,6 +892,7 @@ private struct KeyGridView: View {
 private struct StandardKeyView: View {
     let key: KeySpec
     let shiftMode: ShiftMode
+    let isPadStyle: Bool
     let onTap: () -> Void
 
     private var displayLabel: String {
@@ -802,10 +902,32 @@ private struct StandardKeyView: View {
                 return key.label.uppercased()
             }
             return key.label
-        case .shift:
-            return shiftMode == .capsLock ? "⇪" : "⇧"
         default:
             return key.label
+        }
+    }
+
+    private var sfSymbolName: String? {
+        switch key.action {
+        case .shift:
+            switch shiftMode {
+            case .off: return "shift"
+            case .oneShot: return "shift.fill"
+            case .capsLock: return "capslock.fill"
+            }
+        case .nextInputMode:
+            return "globe"
+        case .emoji:
+            return "face.smiling"
+        case .dismissKeyboard:
+            return "keyboard.chevron.compact.down"
+        case .enter:
+            if isPadStyle && (key.label == "改行" || key.label == "return") {
+                return "return.left"
+            }
+            return nil
+        default:
+            return nil
         }
     }
 
@@ -820,53 +942,96 @@ private struct StandardKeyView: View {
 
     var body: some View {
         Button(action: onTap) {
-            Text(displayLabel)
-                .font(.system(size: displayLabel.count > 2 ? 14 : 18, weight: .regular))
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Group {
+                if let symbol = sfSymbolName {
+                    Image(systemName: symbol)
+                        .font(.system(size: isPadStyle ? 20 : 17, weight: .regular))
+                        .foregroundStyle(.primary)
+                } else {
+                    Text(displayLabel)
+                        .font(.system(
+                            size: isPadStyle
+                                ? (displayLabel.count > 2 ? 16 : 22)
+                                : (displayLabel.count > 2 ? 14 : 19),
+                            weight: .regular
+                        ))
+                        .foregroundStyle(.primary)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .buttonStyle(KeyCapButtonStyle(
             isSpecial: isSpecial,
-            isActive: key.action == .shift && shiftMode != .off
+            isActive: key.action == .shift && shiftMode != .off,
+            isPadStyle: isPadStyle
         ))
         .accessibilityLabel(key.accessibilityLabel)
     }
 }
 
-/// ライト・ダークモード両方で iOS 純正キーボードに近い視認性を保つ動的カラー。
+/// Apple 純正キーボード (ライト / ダークモード) に合わせた動的カラーパレット。
 private enum KeyCapColors {
+    static let keyboardBackground = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(white: 0.17, alpha: 1.0)
+            : UIColor(red: 0.82, green: 0.835, blue: 0.855, alpha: 1.0)
+    })
+
     static let regularBackground = Color(UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(white: 0.34, alpha: 1.0)
+            ? UIColor(white: 0.42, alpha: 1.0)
             : UIColor.white
+    })
+
+    static let pressedRegularBackground = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(white: 0.55, alpha: 1.0)
+            : UIColor(red: 0.88, green: 0.90, blue: 0.93, alpha: 1.0)
     })
 
     static let specialBackground = Color(UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(white: 0.22, alpha: 1.0)
-            : UIColor(red: 0.68, green: 0.70, blue: 0.74, alpha: 1.0)
+            ? UIColor(white: 0.27, alpha: 1.0)
+            : UIColor(red: 0.675, green: 0.695, blue: 0.735, alpha: 1.0)
     })
+
+    static let secondaryLabel = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(white: 0.75, alpha: 1.0)
+            : UIColor(white: 0.52, alpha: 1.0)
+    })
+
+    static let keyShadow = Color.black.opacity(0.28)
 }
 
 /// 追加の @State を持たず configuration.isPressed だけで押下ハイライトを出す軽量 ButtonStyle。
 private struct KeyCapButtonStyle: ButtonStyle {
     let isSpecial: Bool
     let isActive: Bool
+    let isPadStyle: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        let corner: CGFloat = isPadStyle ? 8 : 5
+        let fillColor: Color
+        if isActive {
+            fillColor = KeyCapColors.regularBackground
+        } else if configuration.isPressed {
+            fillColor = isSpecial ? KeyCapColors.regularBackground : KeyCapColors.pressedRegularBackground
+        } else {
+            fillColor = isSpecial ? KeyCapColors.specialBackground : KeyCapColors.regularBackground
+        }
+        return configuration.label
             .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill((configuration.isPressed || isActive)
-                        ? Color.accentColor.opacity(0.28)
-                        : (isSpecial ? KeyCapColors.specialBackground : KeyCapColors.regularBackground))
-                    .shadow(color: .black.opacity(0.18), radius: 0.5, x: 0, y: 1)
+                RoundedRectangle(cornerRadius: corner)
+                    .fill(fillColor)
+                    .shadow(color: KeyCapColors.keyShadow, radius: 0.4, x: 0, y: 1)
             )
     }
 }
 
 private struct SpaceKeyView: View {
     let key: KeySpec
+    let isPadStyle: Bool
     let onTap: () -> Void
     let onSlide: (Int) -> Void
     let onVerticalSwipe: () -> Void
@@ -876,7 +1041,7 @@ private struct SpaceKeyView: View {
     @State private var isPressed = false
 
     var body: some View {
-        KeyCapSurface(label: key.label, isSpecial: false, highlighted: isPressed)
+        KeyCapSurface(label: key.label, symbolName: nil, isSpecial: false, highlighted: isPressed, isPadStyle: isPadStyle)
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
@@ -922,13 +1087,14 @@ private struct SpaceKeyView: View {
 
 private struct RepeatableDeleteKeyView: View {
     let key: KeySpec
+    let isPadStyle: Bool
     let onDelete: () -> Void
 
     @State private var repeatTask: Task<Void, Never>?
     @State private var isPressed = false
 
     var body: some View {
-        KeyCapSurface(label: key.label, isSpecial: true, highlighted: isPressed)
+        KeyCapSurface(label: key.label, symbolName: "delete.left", isSpecial: true, highlighted: isPressed, isPadStyle: isPadStyle)
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { _ in
@@ -956,19 +1122,32 @@ private struct RepeatableDeleteKeyView: View {
 
 private struct KeyCapSurface: View {
     let label: String
+    let symbolName: String?
     let isSpecial: Bool
     let highlighted: Bool
+    let isPadStyle: Bool
 
     var body: some View {
+        let corner: CGFloat = isPadStyle ? 8 : 5
+        let fillColor: Color
+        if highlighted {
+            fillColor = isSpecial ? KeyCapColors.regularBackground : KeyCapColors.pressedRegularBackground
+        } else {
+            fillColor = isSpecial ? KeyCapColors.specialBackground : KeyCapColors.regularBackground
+        }
         ZStack {
-            RoundedRectangle(cornerRadius: 6)
-                .fill(highlighted
-                    ? Color.accentColor.opacity(0.28)
-                    : (isSpecial ? KeyCapColors.specialBackground : KeyCapColors.regularBackground))
-                .shadow(color: .black.opacity(0.18), radius: 0.5, x: 0, y: 1)
-            Text(label)
-                .font(.system(size: label.count > 2 ? 14 : 18, weight: .regular))
-                .foregroundStyle(.primary)
+            RoundedRectangle(cornerRadius: corner)
+                .fill(fillColor)
+                .shadow(color: KeyCapColors.keyShadow, radius: 0.4, x: 0, y: 1)
+            if let symbolName {
+                Image(systemName: symbolName)
+                    .font(.system(size: isPadStyle ? 20 : 17, weight: .regular))
+                    .foregroundStyle(.primary)
+            } else {
+                Text(label)
+                    .font(.system(size: isPadStyle ? 16 : 15, weight: .regular))
+                    .foregroundStyle(.primary)
+            }
         }
     }
 }
