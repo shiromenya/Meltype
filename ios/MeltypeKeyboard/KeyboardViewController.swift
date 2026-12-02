@@ -517,6 +517,7 @@ public final class KeyboardViewController: UIInputViewController {
 
     override public func viewDidLoad() {
         super.viewDidLoad()
+        view.backgroundColor = .clear
         model.attach(to: self)
 
         let height = view.heightAnchor.constraint(equalToConstant: Self.preferredHeight(for: view.bounds.size))
@@ -673,7 +674,8 @@ struct KeyboardRootView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .background(KeyCapColors.keyboardBackground)
+        .background(KeyCapColors.keyboardGlassTint)
+        .background(.ultraThinMaterial)
     }
 }
 
@@ -864,7 +866,11 @@ private struct FlickablePadKeyView: View {
         ZStack {
             RoundedRectangle(cornerRadius: KeyCapColors.padCornerRadius, style: .continuous)
                 .fill(isHighlighted ? KeyCapColors.pressedRegularBackground : KeyCapColors.regularBackground)
-                .shadow(color: KeyCapColors.keyShadow, radius: 0, x: 0, y: 1)
+                .overlay(
+                    RoundedRectangle(cornerRadius: KeyCapColors.padCornerRadius, style: .continuous)
+                        .strokeBorder(KeyCapColors.keyBorder, lineWidth: 0.5)
+                )
+                .shadow(color: KeyCapColors.keyShadow, radius: 1.5, x: 0, y: 1)
 
             VStack(spacing: 0) {
                 Text(secondaryLabel)
@@ -873,12 +879,12 @@ private struct FlickablePadKeyView: View {
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 Text(mainLabel)
-                    .font(.system(size: 24, weight: .light))
+                    .font(.system(size: 24, weight: .regular))
                     .foregroundStyle(isFlickingDown ? Color.secondary.opacity(0.4) : Color.primary)
                     .lineLimit(1)
             }
-            .padding(.top, 5)
-            .padding(.bottom, 7)
+            .padding(.top, 6)
+            .padding(.bottom, 8)
         }
         .contentShape(Rectangle())
         .gesture(
@@ -952,6 +958,8 @@ private struct StandardKeyView: View {
 
     private var sfSymbolName: String? {
         switch key.action {
+        case .text("\t"):
+            return "arrow.right.to.line"
         case .shift:
             switch shiftMode {
             case .off: return "shift"
@@ -965,8 +973,13 @@ private struct StandardKeyView: View {
         case .dismissKeyboard:
             return "keyboard.chevron.compact.down"
         case .enter:
-            if isPadStyle && (key.label == "改行" || key.label == "return") {
-                return "return"
+            if isPadStyle {
+                if key.label == "改行" || key.label == "return" {
+                    return "return"
+                }
+                if key.label == "検索" {
+                    return "magnifyingglass"
+                }
             }
             return nil
         default:
@@ -977,45 +990,83 @@ private struct StandardKeyView: View {
     private var isSpecial: Bool {
         switch key.action {
         case .romaji, .text:
-            return false
+            return key.action == .text("\t")
         default:
             return true
         }
+    }
+
+    private var isEnterKey: Bool {
+        key.action == .enter
+    }
+
+    private var isCommitAction: Bool {
+        isEnterKey && key.label == "確定"
     }
 
     private var isActive: Bool {
         key.action == .shift && shiftMode != .off
     }
 
+    private var contentAlignment: Alignment {
+        guard isPadStyle else { return .center }
+        switch key.id {
+        case "tab", "lang", "shift", "back_l", "sym2", "sym1", "globe":
+            return .bottomLeading
+        case "enter", "dismiss":
+            return .bottomTrailing
+        default:
+            return .center
+        }
+    }
+
     private var fillColor: Color {
+        if isCommitAction {
+            return isHighlighted ? Color.accentColor.opacity(0.65) : Color.accentColor.opacity(0.88)
+        }
         if isActive {
-            return KeyCapColors.regularBackground
+            return KeyCapColors.pressedRegularBackground
         }
         if isHighlighted {
-            return isSpecial ? KeyCapColors.regularBackground : KeyCapColors.pressedRegularBackground
+            return KeyCapColors.pressedRegularBackground
+        }
+        if isEnterKey {
+            return KeyCapColors.enterBackground
         }
         return isSpecial ? KeyCapColors.specialBackground : KeyCapColors.regularBackground
     }
 
+    private var foregroundColor: Color {
+        isCommitAction ? .white : .primary
+    }
+
     var body: some View {
-        ZStack {
+        ZStack(alignment: contentAlignment) {
             RoundedRectangle(cornerRadius: isPadStyle ? KeyCapColors.padCornerRadius : KeyCapColors.phoneCornerRadius, style: .continuous)
                 .fill(fillColor)
-                .shadow(color: KeyCapColors.keyShadow, radius: 0, x: 0, y: 1)
+                .overlay(
+                    RoundedRectangle(cornerRadius: isPadStyle ? KeyCapColors.padCornerRadius : KeyCapColors.phoneCornerRadius, style: .continuous)
+                        .strokeBorder(KeyCapColors.keyBorder, lineWidth: 0.5)
+                )
+                .shadow(color: KeyCapColors.keyShadow, radius: 1.5, x: 0, y: 1)
 
             if let symbol = sfSymbolName {
                 Image(systemName: symbol)
-                    .font(.system(size: isPadStyle ? 21 : 17, weight: .light))
-                    .foregroundStyle(.primary)
+                    .font(.system(size: isPadStyle ? 20 : 17, weight: .regular))
+                    .foregroundStyle(foregroundColor)
+                    .padding(.horizontal, contentAlignment == .center ? 0 : 14)
+                    .padding(.bottom, contentAlignment == .center ? 0 : 11)
             } else {
                 Text(displayLabel)
                     .font(.system(
                         size: isPadStyle
                             ? (displayLabel.count > 2 ? 16 : 22)
                             : (displayLabel.count > 2 ? 14 : 20),
-                        weight: isSpecial ? .regular : .light
+                        weight: .regular
                     ))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(foregroundColor)
+                    .padding(.horizontal, contentAlignment == .center ? 0 : 14)
+                    .padding(.bottom, contentAlignment == .center ? 0 : 10)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1057,48 +1108,60 @@ private struct StandardKeyView: View {
     }
 }
 
-/// Apple 純正キーボード (ライト / ダークモード) に合わせた動的カラーパレット。
+/// 最新 iOS / iPadOS (Liquid Glass) に合わせた半透明ガラスカラーパレット。
 private enum KeyCapColors {
     /// 素早いタップでも押下時の灰色が視認できるよう、離した直後に維持する時間 (ms)。
     static let pressHighlightHoldMs = 75
-    /// Apple 純正 iPad / iPhone キートップの角丸半径。
-    static let padCornerRadius: CGFloat = 6
-    static let phoneCornerRadius: CGFloat = 5
+    /// iPadOS 26 / iOS 26 準拠の柔らかくモダンな角丸半径。
+    static let padCornerRadius: CGFloat = 11
+    static let phoneCornerRadius: CGFloat = 8
 
-    static let keyboardBackground = Color(UIColor { trait in
+    static let keyboardGlassTint = Color(UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(white: 0.165, alpha: 1.0)
-            : UIColor(red: 0.835, green: 0.847, blue: 0.871, alpha: 1.0)
+            ? UIColor(white: 0.08, alpha: 0.30)
+            : UIColor(white: 1.0, alpha: 0.24)
     })
 
     static let regularBackground = Color(UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(white: 0.41, alpha: 1.0)
-            : UIColor.white
+            ? UIColor(white: 1.0, alpha: 0.20)
+            : UIColor(white: 1.0, alpha: 0.88)
     })
 
     static let pressedRegularBackground = Color(UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(white: 0.24, alpha: 1.0)
-            : UIColor(red: 0.66, green: 0.682, blue: 0.722, alpha: 1.0)
+            ? UIColor(white: 1.0, alpha: 0.38)
+            : UIColor(red: 0.68, green: 0.70, blue: 0.74, alpha: 0.92)
     })
 
     static let specialBackground = Color(UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(white: 0.27, alpha: 1.0)
-            : UIColor(red: 0.685, green: 0.706, blue: 0.745, alpha: 1.0)
+            ? UIColor(white: 1.0, alpha: 0.16)
+            : UIColor(white: 1.0, alpha: 0.84)
+    })
+
+    static let enterBackground = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(white: 1.0, alpha: 0.26)
+            : UIColor(red: 0.70, green: 0.72, blue: 0.76, alpha: 0.72)
     })
 
     static let secondaryLabel = Color(UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(white: 0.74, alpha: 1.0)
-            : UIColor(white: 0.56, alpha: 1.0)
+            ? UIColor(white: 0.76, alpha: 1.0)
+            : UIColor(white: 0.54, alpha: 1.0)
+    })
+
+    static let keyBorder = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(white: 1.0, alpha: 0.15)
+            : UIColor(white: 1.0, alpha: 0.75)
     })
 
     static let keyShadow = Color(UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(white: 0.0, alpha: 0.52)
-            : UIColor(red: 0.48, green: 0.50, blue: 0.54, alpha: 0.62)
+            ? UIColor(white: 0.0, alpha: 0.30)
+            : UIColor(white: 0.0, alpha: 0.09)
     })
 }
 
@@ -1116,7 +1179,7 @@ private struct SpaceKeyView: View {
     @State private var isHighlighted = false
 
     var body: some View {
-        KeyCapSurface(label: key.label, symbolName: nil, isSpecial: false, highlighted: isHighlighted, isPadStyle: isPadStyle)
+        KeyCapSurface(label: key.label, symbolName: nil, isSpecial: false, highlighted: isHighlighted, isPadStyle: isPadStyle, isSpaceKey: true)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
@@ -1246,23 +1309,46 @@ private struct KeyCapSurface: View {
     let isSpecial: Bool
     let highlighted: Bool
     let isPadStyle: Bool
+    var isSpaceKey: Bool = false
 
     private var fillColor: Color {
         if highlighted {
-            return isSpecial ? KeyCapColors.regularBackground : KeyCapColors.pressedRegularBackground
+            return KeyCapColors.pressedRegularBackground
         }
         return isSpecial ? KeyCapColors.specialBackground : KeyCapColors.regularBackground
     }
 
+    private var contentAlignment: Alignment {
+        if isPadStyle && isSpaceKey {
+            return .bottomTrailing
+        }
+        if isPadStyle && symbolName == "delete.left" {
+            return .bottomTrailing
+        }
+        return .center
+    }
+
     var body: some View {
-        ZStack {
+        ZStack(alignment: contentAlignment) {
             RoundedRectangle(cornerRadius: isPadStyle ? KeyCapColors.padCornerRadius : KeyCapColors.phoneCornerRadius, style: .continuous)
                 .fill(fillColor)
-                .shadow(color: KeyCapColors.keyShadow, radius: 0, x: 0, y: 1)
+                .overlay(
+                    RoundedRectangle(cornerRadius: isPadStyle ? KeyCapColors.padCornerRadius : KeyCapColors.phoneCornerRadius, style: .continuous)
+                        .strokeBorder(KeyCapColors.keyBorder, lineWidth: 0.5)
+                )
+                .shadow(color: KeyCapColors.keyShadow, radius: 1.5, x: 0, y: 1)
             if let symbolName {
                 Image(systemName: symbolName)
-                    .font(.system(size: isPadStyle ? 21 : 17, weight: .light))
+                    .font(.system(size: isPadStyle ? 20 : 17, weight: .regular))
                     .foregroundStyle(.primary)
+                    .padding(.trailing, contentAlignment == .bottomTrailing ? 14 : 0)
+                    .padding(.bottom, contentAlignment == .bottomTrailing ? 11 : 0)
+            } else if isPadStyle && isSpaceKey {
+                Text(label)
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(KeyCapColors.secondaryLabel)
+                    .padding(.trailing, 12)
+                    .padding(.bottom, 7)
             } else {
                 Text(label)
                     .font(.system(size: isPadStyle ? 16 : 15, weight: .regular))

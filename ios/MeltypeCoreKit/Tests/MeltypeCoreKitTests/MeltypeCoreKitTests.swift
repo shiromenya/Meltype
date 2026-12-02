@@ -112,8 +112,9 @@ struct MeltypeCoreKitTests {
 
         let ipadRomaji = KeyLayouts.layout(for: .romaji, needsGlobeKey: true, includeDismissKey: true)
         #expect(ipadRomaji.isPadStyle)
-        #expect(ipadRomaji.rows[0].first?.secondaryLabel == "1")
+        #expect(ipadRomaji.rows[0].contains(where: { $0.label == "q" && $0.secondaryLabel == "1" }))
         #expect(ipadRomaji.rows[0].last?.action == .delete)
+        #expect(ipadRomaji.rows[1].first?.action == .toggleLanguage)
         #expect(ipadRomaji.rows[1].last?.action == .enter)
         #expect(ipadRomaji.rows[2].last?.label == "ー")
         #expect(ipadRomaji.rows[3].last?.action == .dismissKeyboard)
