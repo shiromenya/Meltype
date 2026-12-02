@@ -285,9 +285,9 @@ public enum KeyLayouts {
             KeySpec(id: "enter", action: .enter, label: enterLabel, accessibilityLabel: enterLabel, widthWeight: 1.75),
         ]
         let row2 = [
-            KeySpec(id: "sym2", action: .switchLayout(.symbols2), label: "#+=", accessibilityLabel: "記号2ページ", widthWeight: 1.25),
+            KeySpec(id: "sym2", action: .switchLayout(.symbols2), label: "#+=", accessibilityLabel: "記号2ページ", widthWeight: 1.6),
         ] + textKeys("。、?!&_'\"", row: 2) + [
-            KeySpec(id: "s_kaomoji", action: .text("^^"), label: "^^", widthWeight: 1.15),
+            KeySpec(id: "s_kaomoji", action: .text("^^"), label: "^^", widthWeight: 1.55),
         ]
         var bottom: [KeySpec] = [
             KeySpec(id: "back", action: .backToLetters, label: backLabel(for: origin), accessibilityLabel: "文字配列に戻る", widthWeight: 1.25),
@@ -321,9 +321,9 @@ public enum KeyLayouts {
             KeySpec(id: "enter", action: .enter, label: enterLabel, accessibilityLabel: enterLabel, widthWeight: 1.75),
         ]
         let row2 = [
-            KeySpec(id: "sym1", action: .switchLayout(.symbols), label: "123", accessibilityLabel: "記号1ページ", widthWeight: 1.25),
+            KeySpec(id: "sym1", action: .switchLayout(.symbols), label: "123", accessibilityLabel: "記号1ページ", widthWeight: 1.6),
         ] + textKeys(".,?!$£§`", row: 2) + [
-            KeySpec(id: "s2_wave", action: .text("〜"), label: "〜", widthWeight: 1.15),
+            KeySpec(id: "s2_wave", action: .text("〜"), label: "〜", widthWeight: 1.55),
         ]
         var bottom: [KeySpec] = [
             KeySpec(id: "back", action: .backToLetters, label: backLabel(for: origin), accessibilityLabel: "文字配列に戻る", widthWeight: 1.25),

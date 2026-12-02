@@ -592,13 +592,15 @@ public final class KeyboardViewController: UIInputViewController {
 
     private static func preferredHeight(for size: CGSize) -> CGFloat {
         if isPadFullWidth(for: size) {
-            // iPad 純正キーボード準拠: 横向き 360pt / 縦向き 324pt
-            if size.width >= 900 || (size.width > 0 && size.height > 0 && size.width > size.height) {
+            // iPad 純正キーボード準拠: 横向き (>= 900pt) 360pt / 縦向き 324pt
+            // ※ view.bounds.size はキーボード自身の枠サイズ (常に横長) のため width 閾値で判定する
+            if size.width >= 900 {
                 return 360
             }
             return 324
         }
-        if size.width > 0 && size.height > 0 && size.width > size.height {
+        // iPhone 横向き (>= 500pt) は 196pt、iPhone 縦向き・iPad フローティング (< 500pt) は 256pt
+        if size.width >= 500 {
             return 196
         }
         return 256
@@ -690,42 +692,52 @@ private struct CandidateBarView: View {
     let onSelect: (CandidateChoice) -> Void
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: isPadStyle ? 4 : 6) {
-                if state.candidates.isEmpty {
-                    let base = state.isJapaneseMode ? "あ Meltype" : "A Meltype"
-                    let label = state.mozcDiagnostic.map { "\(base) (\($0))" } ?? base
-                    Text(label)
-                        .font(.system(size: isPadStyle ? 14 : 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                } else {
-                    ForEach(Array(state.candidates.enumerated()), id: \.element.id) { idx, choice in
-                        Button {
-                            onSelect(choice)
-                        } label: {
-                            Text(choice.label)
-                                .font(.system(size: isPadStyle ? 18 : 16))
-                                .foregroundStyle(.primary)
-                                .padding(.horizontal, isPadStyle ? 14 : 11)
-                                .padding(.vertical, 6)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 6)
-                                        .fill(idx == state.selectedIndex ? Color.accentColor.opacity(0.22) : Color.clear)
-                                )
-                        }
-                        .buttonStyle(.plain)
+        ScrollViewReader { scrollProxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: isPadStyle ? 4 : 6) {
+                    if state.candidates.isEmpty {
+                        let base = state.isJapaneseMode ? "あ Meltype" : "A Meltype"
+                        let label = state.mozcDiagnostic.map { "\(base) (\($0))" } ?? base
+                        Text(label)
+                            .font(.system(size: isPadStyle ? 14 : 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                    } else {
+                        ForEach(Array(state.candidates.enumerated()), id: \.element.id) { idx, choice in
+                            Button {
+                                onSelect(choice)
+                            } label: {
+                                Text(choice.label)
+                                    .font(.system(size: isPadStyle ? 18 : 16))
+                                    .foregroundStyle(.primary)
+                                    .padding(.horizontal, isPadStyle ? 14 : 11)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 6)
+                                            .fill(idx == state.selectedIndex ? Color.accentColor.opacity(0.22) : Color.clear)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .id(choice.id)
 
-                        if idx + 1 < state.candidates.count {
-                            Rectangle()
-                                .fill(Color.secondary.opacity(0.25))
-                                .frame(width: 1, height: 18)
+                            if idx + 1 < state.candidates.count {
+                                Rectangle()
+                                    .fill(Color.secondary.opacity(0.25))
+                                    .frame(width: 1, height: 18)
+                            }
                         }
                     }
                 }
+                .padding(.horizontal, 6)
             }
-            .padding(.horizontal, 6)
+            .onChange(of: state.selectedIndex) { newIdx in
+                guard let newIdx, newIdx >= 0, newIdx < state.candidates.count else { return }
+                let targetId = state.candidates[newIdx].id
+                withAnimation(.easeOut(duration: 0.12)) {
+                    scrollProxy.scrollTo(targetId, anchor: .center)
+                }
+            }
         }
         .frame(height: isPadStyle ? 42 : 38)
     }
@@ -871,20 +883,29 @@ private struct FlickablePadKeyView: View {
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
                     isPressed = true
-                    isFlickingDown = value.translation.height >= Self.flickThreshold
+                    isFlickingDown = Self.isDownwardFlick(value.translation)
                 }
                 .onEnded { value in
-                    let didFlick = value.translation.height >= Self.flickThreshold
+                    let didFlick = Self.isDownwardFlick(value.translation)
+                    let cancelled = !didFlick && (abs(value.translation.width) > 65 || value.translation.height < -50)
                     isPressed = false
                     isFlickingDown = false
                     if didFlick {
                         onFlickDown()
-                    } else {
+                    } else if !cancelled {
                         onTap()
                     }
                 }
         )
+        .onDisappear {
+            isPressed = false
+            isFlickingDown = false
+        }
         .accessibilityLabel(key.accessibilityLabel)
+    }
+
+    private static func isDownwardFlick(_ translation: CGSize) -> Bool {
+        translation.height >= flickThreshold && translation.height > abs(translation.width) * 0.9
     }
 }
 
@@ -923,7 +944,7 @@ private struct StandardKeyView: View {
             return "keyboard.chevron.compact.down"
         case .enter:
             if isPadStyle && (key.label == "改行" || key.label == "return") {
-                return "return.left"
+                return "return"
             }
             return nil
         default:
@@ -1081,6 +1102,12 @@ private struct SpaceKeyView: View {
                         }
                     }
             )
+            .onDisappear {
+                isPressed = false
+                longPressTask?.cancel()
+                longPressTask = nil
+                tracker.cancel()
+            }
             .accessibilityLabel(key.accessibilityLabel)
     }
 }
@@ -1116,6 +1143,11 @@ private struct RepeatableDeleteKeyView: View {
                         repeatTask = nil
                     }
             )
+            .onDisappear {
+                isPressed = false
+                repeatTask?.cancel()
+                repeatTask = nil
+            }
             .accessibilityLabel(key.accessibilityLabel)
     }
 }
