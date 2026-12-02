@@ -747,10 +747,11 @@ private struct KeyWeightKey: LayoutValueKey {
     static let defaultValue: Double = 1.0
 }
 
-/// GeometryReader を使わず 1 パスでキー幅・左インデントを配分する軽量 Layout (iOS 16+)。
+/// GeometryReader を使わず 1 パスでキー幅・左右インデントを配分する軽量 Layout (iOS 16+)。
 private struct WeightedKeyRowLayout: Layout {
     let spacing: CGFloat
     let leadingIndentWeight: Double
+    let trailingIndentWeight: Double
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         CGSize(width: proposal.width ?? 0, height: proposal.height ?? 48)
@@ -759,7 +760,7 @@ private struct WeightedKeyRowLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard !subviews.isEmpty else { return }
         let keysWeight = subviews.reduce(0.0) { $0 + $1[KeyWeightKey.self] }
-        let totalWeight = keysWeight + leadingIndentWeight
+        let totalWeight = keysWeight + leadingIndentWeight + trailingIndentWeight
         let totalSpacing = spacing * CGFloat(max(0, subviews.count - 1))
         let usableWidth = max(0, bounds.width - totalSpacing)
         let indentWidth = totalWeight > 0 ? usableWidth * CGFloat(leadingIndentWeight / totalWeight) : 0
@@ -791,7 +792,8 @@ private struct KeyGridView: View {
             ForEach(Array(spec.rowSpecs.enumerated()), id: \.offset) { _, rowSpec in
                 WeightedKeyRowLayout(
                     spacing: isPad ? 7 : 5,
-                    leadingIndentWeight: rowSpec.leadingIndentWeight
+                    leadingIndentWeight: rowSpec.leadingIndentWeight,
+                    trailingIndentWeight: rowSpec.trailingIndentWeight
                 ) {
                     ForEach(rowSpec.keys) { key in
                         keyView(for: key, isPadStyle: isPad)

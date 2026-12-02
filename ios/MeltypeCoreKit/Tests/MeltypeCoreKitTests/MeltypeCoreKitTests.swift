@@ -90,12 +90,18 @@ struct MeltypeCoreKitTests {
         #expect(romaji.rows.count == 4)
         #expect(romaji.rows[1].last?.label == "ー")
         #expect(romaji.rows[3].contains(where: { $0.action == .nextInputMode }))
+        #expect(romaji.rows[3].contains(where: { $0.label == "abc" }))
         #expect(romaji.rows[3].contains(where: { $0.label == "、" }))
         #expect(romaji.rows[3].contains(where: { $0.label == "。" }))
+
+        let qwerty = KeyLayouts.qwerty(needsGlobeKey: false)
+        #expect(qwerty.rowSpecs[1].leadingIndentWeight == 0.5)
+        #expect(qwerty.rowSpecs[1].trailingIndentWeight == 0.5)
 
         let sym1 = KeyLayouts.symbols(needsGlobeKey: false, origin: .romaji)
         #expect(sym1.rows[2].contains(where: { $0.action == .switchLayout(.symbols2) }))
         #expect(sym1.rows[3].first?.label == "あa")
+        #expect(sym1.rows[3].contains(where: { $0.action == .emoji }))
 
         let sym2 = KeyLayouts.symbols2(needsGlobeKey: false, origin: .qwerty)
         #expect(sym2.rows[2].contains(where: { $0.action == .switchLayout(.symbols) }))

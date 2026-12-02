@@ -55,10 +55,12 @@ public struct KeySpec: Sendable, Equatable, Identifiable {
 
 public struct KeyRowSpec: Sendable, Equatable {
     public let leadingIndentWeight: Double
+    public let trailingIndentWeight: Double
     public let keys: [KeySpec]
 
-    public init(leadingIndentWeight: Double = 0.0, keys: [KeySpec]) {
+    public init(leadingIndentWeight: Double = 0.0, trailingIndentWeight: Double = 0.0, keys: [KeySpec]) {
         self.leadingIndentWeight = leadingIndentWeight
+        self.trailingIndentWeight = trailingIndentWeight
         self.keys = keys
     }
 }
@@ -367,18 +369,17 @@ public enum KeyLayouts {
 
     public static func romaji(needsGlobeKey: Bool, enterLabel: String = "改行") -> KeyboardLayoutSpec {
         var bottom: [KeySpec] = [
-            KeySpec(id: "sym", action: .switchLayout(.symbols), label: "?123", accessibilityLabel: "数字と記号", widthWeight: 1.35),
+            KeySpec(id: "sym", action: .switchLayout(.symbols), label: "123", accessibilityLabel: "数字と記号", widthWeight: 1.25),
         ]
         if needsGlobeKey {
-            bottom.append(KeySpec(id: "globe", action: .nextInputMode, label: "🌐", accessibilityLabel: "次のキーボード", widthWeight: 1.05))
+            bottom.append(KeySpec(id: "globe", action: .nextInputMode, label: "🌐", accessibilityLabel: "次のキーボード", widthWeight: 1.0))
         }
         bottom.append(contentsOf: [
-            KeySpec(id: "lang", action: .toggleLanguage, label: "あa", accessibilityLabel: "かな・英字切り替え", widthWeight: 1.15),
-            KeySpec(id: "emoji", action: .emoji, label: "😊", accessibilityLabel: "絵文字", widthWeight: 1.0),
-            KeySpec(id: "kuten_comma", action: .text("、"), label: "、", widthWeight: 0.95),
-            KeySpec(id: "space", action: .space, label: "空白", accessibilityLabel: "空白", widthWeight: needsGlobeKey ? 2.65 : 3.7),
-            KeySpec(id: "kuten_period", action: .text("。"), label: "。", widthWeight: 0.95),
-            KeySpec(id: "enter", action: .enter, label: enterLabel, accessibilityLabel: enterLabel, widthWeight: 1.85),
+            KeySpec(id: "lang", action: .toggleLanguage, label: "abc", accessibilityLabel: "かな・英字切り替え", widthWeight: 1.15),
+            KeySpec(id: "kuten_comma", action: .text("、"), label: "、", widthWeight: 0.9),
+            KeySpec(id: "space", action: .space, label: "空白", accessibilityLabel: "空白", widthWeight: needsGlobeKey ? 2.85 : 3.85),
+            KeySpec(id: "kuten_period", action: .text("。"), label: "。", widthWeight: 0.9),
+            KeySpec(id: "enter", action: .enter, label: enterLabel, accessibilityLabel: enterLabel, widthWeight: 1.95),
         ])
 
         return KeyboardLayoutSpec(id: .romaji, rows: [
@@ -386,48 +387,50 @@ public enum KeyLayouts {
             romajiLetters("asdfghjkl", row: 1) + [
                 KeySpec(id: "prolonged", action: .romaji("-"), label: "ー", accessibilityLabel: "長音"),
             ],
-            [KeySpec(id: "shift", action: .shift, label: "⇧", accessibilityLabel: "シフト", widthWeight: 1.5)]
+            [KeySpec(id: "shift", action: .shift, label: "⇧", accessibilityLabel: "シフト", widthWeight: 1.35)]
                 + romajiLetters("zxcvbnm", row: 2)
-                + [KeySpec(id: "del", action: .delete, label: "⌫", accessibilityLabel: "削除", widthWeight: 1.5)],
+                + [KeySpec(id: "del", action: .delete, label: "⌫", accessibilityLabel: "削除", widthWeight: 1.65)],
             bottom,
         ])
     }
 
     public static func qwerty(needsGlobeKey: Bool, enterLabel: String = "return") -> KeyboardLayoutSpec {
         var bottom: [KeySpec] = [
-            KeySpec(id: "sym", action: .switchLayout(.symbols), label: "?123", accessibilityLabel: "数字と記号", widthWeight: 1.35),
+            KeySpec(id: "sym", action: .switchLayout(.symbols), label: "123", accessibilityLabel: "数字と記号", widthWeight: 1.25),
         ]
         if needsGlobeKey {
-            bottom.append(KeySpec(id: "globe", action: .nextInputMode, label: "🌐", accessibilityLabel: "次のキーボード", widthWeight: 1.05))
+            bottom.append(KeySpec(id: "globe", action: .nextInputMode, label: "🌐", accessibilityLabel: "次のキーボード", widthWeight: 1.0))
         }
         bottom.append(contentsOf: [
             KeySpec(id: "lang", action: .toggleLanguage, label: "あa", accessibilityLabel: "かな・英字切り替え", widthWeight: 1.15),
-            KeySpec(id: "emoji", action: .emoji, label: "😊", accessibilityLabel: "絵文字", widthWeight: 1.0),
-            KeySpec(id: "comma", action: .text(","), label: ",", widthWeight: 0.95),
-            KeySpec(id: "space", action: .space, label: "space", accessibilityLabel: "空白", widthWeight: needsGlobeKey ? 2.65 : 3.7),
-            KeySpec(id: "period", action: .text("."), label: ".", widthWeight: 0.95),
-            KeySpec(id: "enter", action: .enter, label: enterLabel, accessibilityLabel: enterLabel, widthWeight: 1.85),
+            KeySpec(id: "comma", action: .text(","), label: ",", widthWeight: 0.9),
+            KeySpec(id: "space", action: .space, label: "space", accessibilityLabel: "空白", widthWeight: needsGlobeKey ? 2.85 : 3.85),
+            KeySpec(id: "period", action: .text("."), label: ".", widthWeight: 0.9),
+            KeySpec(id: "enter", action: .enter, label: enterLabel, accessibilityLabel: enterLabel, widthWeight: 1.95),
         ])
 
-        return KeyboardLayoutSpec(id: .qwerty, rows: [
-            textKeys("qwertyuiop", row: 0),
-            textKeys("asdfghjkl", row: 1),
-            [KeySpec(id: "shift", action: .shift, label: "⇧", accessibilityLabel: "シフト", widthWeight: 1.5)]
-                + textKeys("zxcvbnm", row: 2)
-                + [KeySpec(id: "del", action: .delete, label: "⌫", accessibilityLabel: "削除", widthWeight: 1.5)],
-            bottom,
+        return KeyboardLayoutSpec(id: .qwerty, rowSpecs: [
+            KeyRowSpec(keys: textKeys("qwertyuiop", row: 0)),
+            KeyRowSpec(leadingIndentWeight: 0.5, trailingIndentWeight: 0.5, keys: textKeys("asdfghjkl", row: 1)),
+            KeyRowSpec(keys:
+                [KeySpec(id: "shift", action: .shift, label: "⇧", accessibilityLabel: "シフト", widthWeight: 1.35)]
+                    + textKeys("zxcvbnm", row: 2)
+                    + [KeySpec(id: "del", action: .delete, label: "⌫", accessibilityLabel: "削除", widthWeight: 1.65)]
+            ),
+            KeyRowSpec(keys: bottom),
         ])
     }
 
     public static func symbols(needsGlobeKey: Bool, origin: LayoutId, enterLabel: String = "改行") -> KeyboardLayoutSpec {
         var bottom: [KeySpec] = [
-            KeySpec(id: "back", action: .backToLetters, label: backLabel(for: origin), accessibilityLabel: "文字配列に戻る", widthWeight: 1.8),
+            KeySpec(id: "back", action: .backToLetters, label: backLabel(for: origin), accessibilityLabel: "文字配列に戻る", widthWeight: 1.5),
         ]
         if needsGlobeKey {
-            bottom.append(KeySpec(id: "globe", action: .nextInputMode, label: "🌐", accessibilityLabel: "次のキーボード", widthWeight: 1.1))
+            bottom.append(KeySpec(id: "globe", action: .nextInputMode, label: "🌐", accessibilityLabel: "次のキーボード", widthWeight: 1.0))
         }
         bottom.append(contentsOf: [
-            KeySpec(id: "space", action: .space, label: "空白", accessibilityLabel: "空白", widthWeight: needsGlobeKey ? 4.9 : 6.0),
+            KeySpec(id: "emoji", action: .emoji, label: "😊", accessibilityLabel: "絵文字", widthWeight: 1.0),
+            KeySpec(id: "space", action: .space, label: "空白", accessibilityLabel: "空白", widthWeight: needsGlobeKey ? 4.3 : 5.3),
             KeySpec(id: "enter", action: .enter, label: enterLabel, accessibilityLabel: enterLabel, widthWeight: 2.2),
         ])
 
@@ -449,13 +452,14 @@ public enum KeyLayouts {
 
     public static func symbols2(needsGlobeKey: Bool, origin: LayoutId, enterLabel: String = "改行") -> KeyboardLayoutSpec {
         var bottom: [KeySpec] = [
-            KeySpec(id: "back", action: .backToLetters, label: backLabel(for: origin), accessibilityLabel: "文字配列に戻る", widthWeight: 1.8),
+            KeySpec(id: "back", action: .backToLetters, label: backLabel(for: origin), accessibilityLabel: "文字配列に戻る", widthWeight: 1.5),
         ]
         if needsGlobeKey {
-            bottom.append(KeySpec(id: "globe", action: .nextInputMode, label: "🌐", accessibilityLabel: "次のキーボード", widthWeight: 1.1))
+            bottom.append(KeySpec(id: "globe", action: .nextInputMode, label: "🌐", accessibilityLabel: "次のキーボード", widthWeight: 1.0))
         }
         bottom.append(contentsOf: [
-            KeySpec(id: "space", action: .space, label: "空白", accessibilityLabel: "空白", widthWeight: needsGlobeKey ? 4.9 : 6.0),
+            KeySpec(id: "emoji", action: .emoji, label: "😊", accessibilityLabel: "絵文字", widthWeight: 1.0),
+            KeySpec(id: "space", action: .space, label: "空白", accessibilityLabel: "空白", widthWeight: needsGlobeKey ? 4.3 : 5.3),
             KeySpec(id: "enter", action: .enter, label: enterLabel, accessibilityLabel: enterLabel, widthWeight: 2.2),
         ])
 
