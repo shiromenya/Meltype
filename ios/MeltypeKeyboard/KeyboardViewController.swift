@@ -841,8 +841,9 @@ private struct FlickablePadKeyView: View {
     let onTap: () -> Void
     let onFlickDown: () -> Void
 
-    @State private var isPressed = false
+    @State private var isHighlighted = false
     @State private var isFlickingDown = false
+    @State private var releaseTask: Task<Void, Never>?
 
     private static let flickThreshold: CGFloat = 18
 
@@ -856,7 +857,7 @@ private struct FlickablePadKeyView: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 8)
-                .fill(isPressed ? KeyCapColors.pressedRegularBackground : KeyCapColors.regularBackground)
+                .fill(isHighlighted ? KeyCapColors.pressedRegularBackground : KeyCapColors.regularBackground)
                 .shadow(color: KeyCapColors.keyShadow, radius: 0.4, x: 0, y: 1)
 
             VStack(spacing: 2) {
@@ -875,26 +876,43 @@ private struct FlickablePadKeyView: View {
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
-                    isPressed = true
+                    releaseTask?.cancel()
+                    releaseTask = nil
+                    if !isHighlighted {
+                        isHighlighted = true
+                    }
                     isFlickingDown = Self.isDownwardFlick(value.translation)
                 }
                 .onEnded { value in
                     let didFlick = Self.isDownwardFlick(value.translation)
                     let cancelled = !didFlick && (abs(value.translation.width) > 65 || value.translation.height < -50)
-                    isPressed = false
                     isFlickingDown = false
                     if didFlick {
                         onFlickDown()
                     } else if !cancelled {
                         onTap()
                     }
+                    releaseTask?.cancel()
+                    if cancelled {
+                        isHighlighted = false
+                        releaseTask = nil
+                    } else {
+                        releaseTask = Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(KeyCapColors.pressHighlightHoldMs))
+                            guard !Task.isCancelled else { return }
+                            isHighlighted = false
+                        }
+                    }
                 }
         )
         .onDisappear {
-            isPressed = false
+            releaseTask?.cancel()
+            releaseTask = nil
+            isHighlighted = false
             isFlickingDown = false
         }
         .accessibilityLabel(key.accessibilityLabel)
+        .accessibilityAddTraits(.isButton)
     }
 
     private static func isDownwardFlick(_ translation: CGSize) -> Bool {
@@ -902,12 +920,15 @@ private struct FlickablePadKeyView: View {
     }
 }
 
-/// 通常キー用のステートレスな軽量 View (不要な @State を持たない)。
+/// 通常キー / 機能キー用の即時ハイライト対応 View。
 private struct StandardKeyView: View {
     let key: KeySpec
     let shiftMode: ShiftMode
     let isPadStyle: Bool
     let onTap: () -> Void
+
+    @State private var isHighlighted = false
+    @State private var releaseTask: Task<Void, Never>?
 
     private var displayLabel: String {
         switch key.action {
@@ -954,37 +975,85 @@ private struct StandardKeyView: View {
         }
     }
 
-    var body: some View {
-        Button(action: onTap) {
-            Group {
-                if let symbol = sfSymbolName {
-                    Image(systemName: symbol)
-                        .font(.system(size: isPadStyle ? 20 : 17, weight: .regular))
-                        .foregroundStyle(.primary)
-                } else {
-                    Text(displayLabel)
-                        .font(.system(
-                            size: isPadStyle
-                                ? (displayLabel.count > 2 ? 16 : 22)
-                                : (displayLabel.count > 2 ? 14 : 19),
-                            weight: .regular
-                        ))
-                        .foregroundStyle(.primary)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    private var isActive: Bool {
+        key.action == .shift && shiftMode != .off
+    }
+
+    private var fillColor: Color {
+        if isActive {
+            return KeyCapColors.regularBackground
         }
-        .buttonStyle(KeyCapButtonStyle(
-            isSpecial: isSpecial,
-            isActive: key.action == .shift && shiftMode != .off,
-            isPadStyle: isPadStyle
-        ))
+        if isHighlighted {
+            return isSpecial ? KeyCapColors.regularBackground : KeyCapColors.pressedRegularBackground
+        }
+        return isSpecial ? KeyCapColors.specialBackground : KeyCapColors.regularBackground
+    }
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: isPadStyle ? 8 : 5)
+                .fill(fillColor)
+                .shadow(color: KeyCapColors.keyShadow, radius: 0.4, x: 0, y: 1)
+
+            if let symbol = sfSymbolName {
+                Image(systemName: symbol)
+                    .font(.system(size: isPadStyle ? 20 : 17, weight: .regular))
+                    .foregroundStyle(.primary)
+            } else {
+                Text(displayLabel)
+                    .font(.system(
+                        size: isPadStyle
+                            ? (displayLabel.count > 2 ? 16 : 22)
+                            : (displayLabel.count > 2 ? 14 : 19),
+                        weight: .regular
+                    ))
+                    .foregroundStyle(.primary)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    releaseTask?.cancel()
+                    releaseTask = nil
+                    if !isHighlighted {
+                        isHighlighted = true
+                    }
+                }
+                .onEnded { value in
+                    let cancelled = abs(value.translation.width) > 65 || abs(value.translation.height) > 65
+                    if !cancelled {
+                        onTap()
+                    }
+                    releaseTask?.cancel()
+                    if cancelled {
+                        isHighlighted = false
+                        releaseTask = nil
+                    } else {
+                        releaseTask = Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(KeyCapColors.pressHighlightHoldMs))
+                            guard !Task.isCancelled else { return }
+                            isHighlighted = false
+                        }
+                    }
+                }
+        )
+        .onDisappear {
+            releaseTask?.cancel()
+            releaseTask = nil
+            isHighlighted = false
+        }
         .accessibilityLabel(key.accessibilityLabel)
+        .accessibilityAddTraits(.isButton)
     }
 }
 
 /// Apple 純正キーボード (ライト / ダークモード) に合わせた動的カラーパレット。
 private enum KeyCapColors {
+    /// 素早いタップでも押下時の灰色が視認できるよう、離した直後に維持する時間 (ms)。
+    static let pressHighlightHoldMs = 75
+
     static let keyboardBackground = Color(UIColor { trait in
         trait.userInterfaceStyle == .dark
             ? UIColor(white: 0.17, alpha: 1.0)
@@ -1000,7 +1069,7 @@ private enum KeyCapColors {
     static let pressedRegularBackground = Color(UIColor { trait in
         trait.userInterfaceStyle == .dark
             ? UIColor(white: 0.25, alpha: 1.0)
-            : UIColor(red: 0.675, green: 0.695, blue: 0.735, alpha: 1.0)
+            : UIColor(red: 0.64, green: 0.66, blue: 0.70, alpha: 1.0)
     })
 
     static let specialBackground = Color(UIColor { trait in
@@ -1018,32 +1087,6 @@ private enum KeyCapColors {
     static let keyShadow = Color.black.opacity(0.28)
 }
 
-/// 追加の @State を持たず configuration.isPressed だけで押下ハイライトを出す軽量 ButtonStyle。
-private struct KeyCapButtonStyle: ButtonStyle {
-    let isSpecial: Bool
-    let isActive: Bool
-    let isPadStyle: Bool
-
-    private func fillColor(isPressed: Bool) -> Color {
-        if isActive {
-            return KeyCapColors.regularBackground
-        }
-        if isPressed {
-            return isSpecial ? KeyCapColors.regularBackground : KeyCapColors.pressedRegularBackground
-        }
-        return isSpecial ? KeyCapColors.specialBackground : KeyCapColors.regularBackground
-    }
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(
-                RoundedRectangle(cornerRadius: isPadStyle ? 8 : 5)
-                    .fill(fillColor(isPressed: configuration.isPressed))
-                    .shadow(color: KeyCapColors.keyShadow, radius: 0.4, x: 0, y: 1)
-            )
-    }
-}
-
 private struct SpaceKeyView: View {
     let key: KeySpec
     let isPadStyle: Bool
@@ -1053,15 +1096,23 @@ private struct SpaceKeyView: View {
 
     @State private var tracker = SpaceGestureTracker()
     @State private var longPressTask: Task<Void, Never>?
-    @State private var isPressed = false
+    @State private var releaseTask: Task<Void, Never>?
+    @State private var isTouching = false
+    @State private var isHighlighted = false
 
     var body: some View {
-        KeyCapSurface(label: key.label, symbolName: nil, isSpecial: false, highlighted: isPressed, isPadStyle: isPadStyle)
+        KeyCapSurface(label: key.label, symbolName: nil, isSpecial: false, highlighted: isHighlighted, isPadStyle: isPadStyle)
+            .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
-                        if !isPressed {
-                            isPressed = true
+                        releaseTask?.cancel()
+                        releaseTask = nil
+                        if !isHighlighted {
+                            isHighlighted = true
+                        }
+                        if !isTouching {
+                            isTouching = true
                             let nowMs = Int64(ProcessInfo.processInfo.systemUptime * 1000)
                             tracker.begin(
                                 x: value.startLocation.x,
@@ -1083,7 +1134,7 @@ private struct SpaceKeyView: View {
                         }
                     }
                     .onEnded { _ in
-                        isPressed = false
+                        isTouching = false
                         longPressTask?.cancel()
                         longPressTask = nil
                         switch tracker.end() {
@@ -1094,15 +1145,25 @@ private struct SpaceKeyView: View {
                         case .consumedHorizontalSlide:
                             break
                         }
+                        releaseTask?.cancel()
+                        releaseTask = Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(KeyCapColors.pressHighlightHoldMs))
+                            guard !Task.isCancelled else { return }
+                            isHighlighted = false
+                        }
                     }
             )
             .onDisappear {
-                isPressed = false
+                isTouching = false
+                isHighlighted = false
                 longPressTask?.cancel()
                 longPressTask = nil
+                releaseTask?.cancel()
+                releaseTask = nil
                 tracker.cancel()
             }
             .accessibilityLabel(key.accessibilityLabel)
+            .accessibilityAddTraits(.isButton)
     }
 }
 
@@ -1112,37 +1173,55 @@ private struct RepeatableDeleteKeyView: View {
     let onDelete: () -> Void
 
     @State private var repeatTask: Task<Void, Never>?
-    @State private var isPressed = false
+    @State private var releaseTask: Task<Void, Never>?
+    @State private var isTouching = false
+    @State private var isHighlighted = false
 
     var body: some View {
-        KeyCapSurface(label: key.label, symbolName: "delete.left", isSpecial: true, highlighted: isPressed, isPadStyle: isPadStyle)
+        KeyCapSurface(label: key.label, symbolName: "delete.left", isSpecial: true, highlighted: isHighlighted, isPadStyle: isPadStyle)
+            .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { _ in
-                        guard !isPressed else { return }
-                        isPressed = true
+                        releaseTask?.cancel()
+                        releaseTask = nil
+                        if !isHighlighted {
+                            isHighlighted = true
+                        }
+                        guard !isTouching else { return }
+                        isTouching = true
                         onDelete()
                         repeatTask?.cancel()
                         repeatTask = Task { @MainActor in
                             try? await Task.sleep(for: .milliseconds(400))
-                            while !Task.isCancelled && isPressed {
+                            while !Task.isCancelled && isTouching {
                                 onDelete()
                                 try? await Task.sleep(for: .milliseconds(75))
                             }
                         }
                     }
                     .onEnded { _ in
-                        isPressed = false
+                        isTouching = false
                         repeatTask?.cancel()
                         repeatTask = nil
+                        releaseTask?.cancel()
+                        releaseTask = Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(KeyCapColors.pressHighlightHoldMs))
+                            guard !Task.isCancelled else { return }
+                            isHighlighted = false
+                        }
                     }
             )
             .onDisappear {
-                isPressed = false
+                isTouching = false
+                isHighlighted = false
                 repeatTask?.cancel()
                 repeatTask = nil
+                releaseTask?.cancel()
+                releaseTask = nil
             }
             .accessibilityLabel(key.accessibilityLabel)
+            .accessibilityAddTraits(.isButton)
     }
 }
 
