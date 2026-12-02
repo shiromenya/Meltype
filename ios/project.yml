@@ -62,6 +62,7 @@ targets:
         excludes:
           - Info.plist
           - "*.entitlements"
+          - "*.h"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.meltype.ios.keyboard

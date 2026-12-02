@@ -7,17 +7,8 @@ import SwiftUI
 import UIKit
 
 #if MELTYPE_HAS_MOZC
-@_silgen_name("meltype_mozc_ios_init")
-private func c_meltype_mozc_ios_init(_ mozcDataPath: UnsafePointer<CChar>?, _ userProfileDir: UnsafePointer<CChar>?) -> Int32
-
-@_silgen_name("meltype_mozc_ios_request")
-private func c_meltype_mozc_ios_request(_ requestUTF8: UnsafePointer<UInt8>?) -> UnsafeMutablePointer<UInt8>?
-
-@_silgen_name("meltype_mozc_ios_last_error")
-private func c_meltype_mozc_ios_last_error() -> UnsafePointer<CChar>?
-
 private let linkedMozcCallback: MozcRequestCallback = { req in
-    c_meltype_mozc_ios_request(req)
+    meltype_mozc_ios_request(req)
 }
 #endif
 
@@ -494,13 +485,13 @@ final class KeyboardPresentationModel: ObservableObject {
         #if MELTYPE_HAS_MOZC
         let rc: Int32 = mozcDataPath.withCString { dataPtr in
             userProfileDir.withCString { profilePtr in
-                c_meltype_mozc_ios_init(dataPtr, profilePtr)
+                meltype_mozc_ios_init(dataPtr, profilePtr)
             }
         }
         if rc != 0 {
             return (linkedMozcCallback, nil)
         }
-        let err = c_meltype_mozc_ios_last_error().map { String(cString: $0) } ?? "init失敗"
+        let err = meltype_mozc_ios_last_error().map { String(cString: $0) } ?? "init失敗"
         return (nil, err)
         #else
         typealias MozcInitFn = @convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32
@@ -1033,20 +1024,21 @@ private struct KeyCapButtonStyle: ButtonStyle {
     let isActive: Bool
     let isPadStyle: Bool
 
-    func makeBody(configuration: Configuration) -> some View {
-        let corner: CGFloat = isPadStyle ? 8 : 5
-        let fillColor: Color
+    private func fillColor(isPressed: Bool) -> Color {
         if isActive {
-            fillColor = KeyCapColors.regularBackground
-        } else if configuration.isPressed {
-            fillColor = isSpecial ? KeyCapColors.regularBackground : KeyCapColors.pressedRegularBackground
-        } else {
-            fillColor = isSpecial ? KeyCapColors.specialBackground : KeyCapColors.regularBackground
+            return KeyCapColors.regularBackground
         }
-        return configuration.label
+        if isPressed {
+            return isSpecial ? KeyCapColors.regularBackground : KeyCapColors.pressedRegularBackground
+        }
+        return isSpecial ? KeyCapColors.specialBackground : KeyCapColors.regularBackground
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
             .background(
-                RoundedRectangle(cornerRadius: corner)
-                    .fill(fillColor)
+                RoundedRectangle(cornerRadius: isPadStyle ? 8 : 5)
+                    .fill(fillColor(isPressed: configuration.isPressed))
                     .shadow(color: KeyCapColors.keyShadow, radius: 0.4, x: 0, y: 1)
             )
     }
@@ -1161,16 +1153,16 @@ private struct KeyCapSurface: View {
     let highlighted: Bool
     let isPadStyle: Bool
 
-    var body: some View {
-        let corner: CGFloat = isPadStyle ? 8 : 5
-        let fillColor: Color
+    private var fillColor: Color {
         if highlighted {
-            fillColor = isSpecial ? KeyCapColors.regularBackground : KeyCapColors.pressedRegularBackground
-        } else {
-            fillColor = isSpecial ? KeyCapColors.specialBackground : KeyCapColors.regularBackground
+            return isSpecial ? KeyCapColors.regularBackground : KeyCapColors.pressedRegularBackground
         }
+        return isSpecial ? KeyCapColors.specialBackground : KeyCapColors.regularBackground
+    }
+
+    var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: corner)
+            RoundedRectangle(cornerRadius: isPadStyle ? 8 : 5)
                 .fill(fillColor)
                 .shadow(color: KeyCapColors.keyShadow, radius: 0.4, x: 0, y: 1)
             if let symbolName {

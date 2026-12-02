@@ -16,6 +16,7 @@ targets:
         excludes:
           - Info.plist
           - "*.entitlements"
+          - "*.h"
       - path: MozcResources/mozc.data
         buildPhase: resources
       - path: MozcResources/MOZC-LICENSE.txt
@@ -24,6 +25,7 @@ targets:
         buildPhase: resources
     settings:
       base:
+        SWIFT_OBJC_BRIDGING_HEADER: "$(PROJECT_DIR)/MeltypeKeyboard/MeltypeMozcBridge.h"
         SWIFT_ACTIVE_COMPILATION_CONDITIONS:
           - "$(inherited)"
           - "MELTYPE_HAS_MOZC"
