@@ -583,18 +583,18 @@ public final class KeyboardViewController: UIInputViewController {
 
     private static func preferredHeight(for size: CGSize) -> CGFloat {
         if isPadFullWidth(for: size) {
-            // iPad 純正キーボード準拠: 横向き (>= 900pt) 360pt / 縦向き 324pt
+            // iPad 純正キーボード準拠: 横向き (>= 900pt) 420pt / 縦向き 368pt
             // ※ view.bounds.size はキーボード自身の枠サイズ (常に横長) のため width 閾値で判定する
             if size.width >= 900 {
-                return 360
+                return 420
             }
-            return 324
+            return 368
         }
-        // iPhone 横向き (>= 500pt) は 196pt、iPhone 縦向き・iPad フローティング (< 500pt) は 256pt
+        // iPhone 横向き (>= 500pt) は 216pt、iPhone 縦向き・iPad フローティング (< 500pt) は 278pt
         if size.width >= 500 {
-            return 196
+            return 216
         }
-        return 256
+        return 278
     }
 
     override public func viewWillDisappear(_ animated: Bool) {
@@ -636,7 +636,7 @@ struct KeyboardRootView: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                VStack(spacing: isPad ? 8 : 5) {
+                VStack(spacing: isPad ? 10 : 6) {
                     CandidateBarView(
                         state: candidateBar,
                         isPadStyle: isPad,
@@ -667,9 +667,9 @@ struct KeyboardRootView: View {
                         )
                     }
                 }
-                .padding(.horizontal, isPad ? 8 : 3)
-                .padding(.top, isPad ? 6 : 4)
-                .padding(.bottom, isPad ? 8 : 5)
+                .padding(.horizontal, isPad ? 12 : 4)
+                .padding(.top, isPad ? 8 : 5)
+                .padding(.bottom, isPad ? 12 : 6)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -730,7 +730,7 @@ private struct CandidateBarView: View {
                 }
             }
         }
-        .frame(height: isPadStyle ? 42 : 38)
+        .frame(height: isPadStyle ? 46 : 40)
     }
 }
 
@@ -779,10 +779,10 @@ private struct KeyGridView: View {
 
     var body: some View {
         let isPad = spec.isPadStyle
-        VStack(spacing: isPad ? 10 : 8) {
+        VStack(spacing: isPad ? 12 : 10) {
             ForEach(Array(spec.rowSpecs.enumerated()), id: \.offset) { _, rowSpec in
                 WeightedKeyRowLayout(
-                    spacing: isPad ? 7 : 5,
+                    spacing: isPad ? 10 : 6,
                     leadingIndentWeight: rowSpec.leadingIndentWeight,
                     trailingIndentWeight: rowSpec.trailingIndentWeight
                 ) {
@@ -859,17 +859,17 @@ private struct FlickablePadKeyView: View {
                 .fill(isPressed ? KeyCapColors.pressedRegularBackground : KeyCapColors.regularBackground)
                 .shadow(color: KeyCapColors.keyShadow, radius: 0.4, x: 0, y: 1)
 
-            VStack(spacing: 1) {
+            VStack(spacing: 2) {
                 Text(secondaryLabel)
-                    .font(.system(size: isFlickingDown ? 15 : 11, weight: isFlickingDown ? .semibold : .regular))
+                    .font(.system(size: isFlickingDown ? 15 : 12, weight: isFlickingDown ? .semibold : .regular))
                     .foregroundStyle(isFlickingDown ? Color.primary : KeyCapColors.secondaryLabel)
                     .lineLimit(1)
                 Text(mainLabel)
-                    .font(.system(size: 22, weight: .regular))
+                    .font(.system(size: 23, weight: .regular))
                     .foregroundStyle(isFlickingDown ? Color.secondary.opacity(0.45) : Color.primary)
                     .lineLimit(1)
             }
-            .padding(.vertical, 3)
+            .padding(.vertical, 4)
         }
         .contentShape(Rectangle())
         .gesture(
@@ -999,8 +999,8 @@ private enum KeyCapColors {
 
     static let pressedRegularBackground = Color(UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(white: 0.55, alpha: 1.0)
-            : UIColor(red: 0.88, green: 0.90, blue: 0.93, alpha: 1.0)
+            ? UIColor(white: 0.25, alpha: 1.0)
+            : UIColor(red: 0.675, green: 0.695, blue: 0.735, alpha: 1.0)
     })
 
     static let specialBackground = Color(UIColor { trait in
