@@ -144,4 +144,80 @@ public static class ReconversionTests
         k.Type("PR\n");
         Assert.Equal("単位をとる PR", k.Host.Document);
     }
+
+    [Fact]
+    public static void RewindLastCommit_RestoresOriginalRomajiAndAllowsReconverting()
+    {
+        // 確定直後に選択なしで変換キーを押すと、確定した文字を消して元のローマ字ごと変換ボックスへ戻す
+        var k = new Keyboard();
+        k.Type("kyou \n");
+        Assert.Equal("今日", k.Host.Document);
+        k.Press(VirtualKeys.Convert);
+        Assert.Equal("", k.Host.Document);
+        Assert.True(k.Host.View?.Converting == true, "巻き戻し直後は候補を開いた状態にする");
+        // 元のローマ字が残っているので F10 で kyou に戻せる
+        k.Press(VirtualKeys.F10);
+        Assert.Equal("kyou", k.Showing);
+        k.Press(VirtualKeys.Return);
+        Assert.Equal("kyou", k.Host.Document);
+
+        // そのまま Space で別の候補を選び直して確定できる
+        k = new Keyboard();
+        k.Type("kyou \n");
+        Assert.Equal("今日", k.Host.Document);
+        k.Press(VirtualKeys.Convert);
+        k.Press(VirtualKeys.Space);
+        Assert.Equal("きょう", k.Showing);
+        k.Press(VirtualKeys.Return);
+        Assert.Equal("きょう", k.Host.Document);
+
+        // 変換中から BackSpace で読み編集へ戻り、打ち間違いを直して確定できる
+        k = new Keyboard();
+        k.Type("ohayuo\n");
+        Assert.Equal("おはゆお", k.Host.Document);
+        k.Press(VirtualKeys.Convert);
+        k.Press(VirtualKeys.Back); // 変換を閉じて入力へ戻る
+        k.Press(VirtualKeys.Back); // お を消す
+        k.Press(VirtualKeys.Back); // ゆ を消す
+        k.Type("you\n");
+        Assert.Equal("おはよう", k.Host.Document);
+    }
+
+    [Fact]
+    public static void RewindLastCommit_RespectsPreconditionsAndSelectionPriority()
+    {
+        // 後方削除できない入力欄では巻き戻さない
+        var noDelete = new Keyboard();
+        noDelete.Host.CanDeleteBackward = false;
+        noDelete.Type("kyou \n");
+        Assert.Equal("今日", noDelete.Host.Document);
+        noDelete.Press(VirtualKeys.Convert);
+        Assert.Equal("今日", noDelete.Host.Document);
+        Assert.Null(noDelete.Host.View);
+
+        // 確定後にキャレットが動いたら巻き戻さない
+        var moved = new Keyboard();
+        moved.Type("kyou \n");
+        moved.Click();
+        moved.Press(VirtualKeys.Convert);
+        Assert.Equal("今日", moved.Host.Document);
+        Assert.Null(moved.Host.View);
+
+        // 選択範囲があるときは、巻き戻しより選択範囲の再変換を優先する
+        var selected = new Keyboard();
+        selected.Type("kyou \n");
+        selected.Host.Selection = new ReconversionSelection("単位を取る", "たんいをとる");
+        selected.Press(VirtualKeys.Convert);
+        Assert.Equal("今日", selected.Host.Document);
+        Assert.Equal("単位を取る", selected.Showing);
+
+        // カッコの中へキャレットを戻したときは末尾にいないので巻き戻さない
+        var bracket = new Keyboard();
+        bracket.Settings.CursorIntoBrackets = true;
+        bracket.Type("[]\n");
+        Assert.Equal("「」", bracket.Host.Document);
+        bracket.Press(VirtualKeys.Convert);
+        Assert.Equal("「」", bracket.Host.Document);
+        Assert.Null(bracket.Host.View);
+    }
 }

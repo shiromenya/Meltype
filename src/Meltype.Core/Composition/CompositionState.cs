@@ -155,15 +155,19 @@ internal enum ConversionTrigger { Other, Space, Tab }
 /// <summary>自分の確定の記録。Shown は確定したときにフロントが渡したキャレットの前の文字 (読めなければ null)、Text は確定した後のキャレットの前の文字 (末尾の 20 文字まで)。</summary>
 internal sealed record OwnCommit(string? Shown, string Text);
 
+/// <summary>確定直後に変換キーで変換ボックスへ戻すための記録。Text は入力欄へ入れた文字列、Input は確定前の打鍵 (元のローマ字を含む)。</summary>
+internal sealed record RewindCommit(string Text, CompositionTextState Input, bool Private, OwnCommit? PreviousOwn);
+
 /// <summary>
 /// 直前の確定 (出来事をまたいで残す)。
 /// Own は最後の確定の記録で、キャレットの前が読めないときと、確定がまだ入っていないときの文脈に使う (<see cref="CompositionContext.ContextOf"/>)。
 /// Correctable は続けて確定した、英語とも日本語とも読める語 (古い順)。make sure you → have で全部英語に直す。
 /// Committed は続けて確定した文字の終わりの部分 (確定し直しで消す文字を、フロントで確かめられるように)。
+/// Rewind は確定直後の入力を、元の打鍵 (ローマ字) ごと変換ボックスへ巻き戻すための記録。
 /// </summary>
-internal sealed record LastCommit(OwnCommit? Own, ImmutableList<CommitRecord> Correctable, string Committed)
+internal sealed record LastCommit(OwnCommit? Own, ImmutableList<CommitRecord> Correctable, string Committed, RewindCommit? Rewind = null)
 {
-    public static readonly LastCommit None = new(null, [], "");
+    public static readonly LastCommit None = new(null, [], "", null);
 }
 
 /// <summary>

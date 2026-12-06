@@ -24,7 +24,7 @@ internal static class CompositionKeys
     private static bool StartsComposition(CompositionState state, CompositionEnv env, KeyPress key)
     {
         var direct = CompositionLifecycle.IsDirect(state);
-        if (key.Vk == VirtualKeys.Convert && env.Selection is { Length: > 0 }) return true;
+        if (key.Vk == VirtualKeys.Convert && (env.Selection is { Length: > 0 } || !direct && env.CanDeleteBackward && state.Last.Rewind is not null)) return true;
         if (key.Vk is VirtualKeys.Convert or VirtualKeys.NonConvert && !direct && CompositionLifecycle.KanaInput(env) &&
             env.Settings.KanaLayout is KanaLayout.Nicola or KanaLayout.NakayubiNicola or KanaLayout.Tron) return true;
         // かな入力: かなのキーならすべて入力を始める (StartWith)
@@ -126,17 +126,22 @@ internal static class CompositionKeys
         var direct = CompositionLifecycle.IsDirect(state);
         if (e.Vk == VirtualKeys.Convert)
         {
-            if (ConversionStart.ReconversionSelectionNow(env) is not { } selection || string.IsNullOrWhiteSpace(selection.Reading)) return;
-            CompositionLifecycle.ForgetCorrectable(state);
-            // ローマ字のまま入った文は、日本語にする所が無ければ何もしない (英字をローマ字として読んだ候補を出さない)
-            if (ConversionStart.IsRomajiText(selection.Text))
+            if (ConversionStart.ReconversionSelectionNow(env) is { } selection)
             {
-                ConversionStart.StartRomajiReconversion(state, env, selection);
+                if (string.IsNullOrWhiteSpace(selection.Reading)) return;
+                CompositionLifecycle.ForgetCorrectable(state);
+                // ローマ字のまま入った文は、日本語にする所が無ければ何もしない (英字をローマ字として読んだ候補を出さない)
+                if (ConversionStart.IsRomajiText(selection.Text))
+                {
+                    ConversionStart.StartRomajiReconversion(state, env, selection);
+                    return;
+                }
+                var begun = CompositionLifecycle.Begin(state, env, reconversion: selection);
+                var input = CompositionLifecycle.UpdateInput(state, begun, begun with { Text = CompositionText.AppendReading(begun.Text, selection.Reading) with { Mode = DisplayMode.Hiragana } }).Input;
+                ConversionStart.StartConversion(state, input, env, preferJapanese: true);
                 return;
             }
-            var begun = CompositionLifecycle.Begin(state, env, reconversion: selection);
-            var input = CompositionLifecycle.UpdateInput(state, begun, begun with { Text = CompositionText.AppendReading(begun.Text, selection.Reading) with { Mode = DisplayMode.Hiragana } }).Input;
-            ConversionStart.StartConversion(state, input, env, preferJapanese: true);
+            if (env.Selection is null or "" && !direct) CompositionCommit.TryRewind(state, env);
             return;
         }
         // 日本語入力のときの Shift+Space は全角スペース (Microsoft IME と同じ: issue #24)。英数状態では普通の空白のまま。

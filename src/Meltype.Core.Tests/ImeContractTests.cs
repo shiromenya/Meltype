@@ -582,6 +582,30 @@ public static class ImeContractTests
     }
 
     [Fact]
+    public static void ConvertKey_RewindsLastCommitWithoutSelection()
+    {
+        var front = new Front();
+        front.Type("kyou");
+        front.Key(' ');
+        front.Key('\n');
+        Assert.Equal("今日", front.Document, front.Trace);
+
+        var rewind = front.Key(VirtualKeys.Convert);
+        Assert.True(Consumed(rewind), front.Trace);
+        var commits = rewind.GetProperty("result").GetProperty("commits");
+        Assert.Equal(1, commits.GetArrayLength());
+        Assert.Equal("今日", commits[0].GetProperty("removeBefore").GetString());
+        Assert.Equal("", commits[0].GetProperty("text").GetString());
+        Assert.Equal("", front.Document, front.Trace);
+        Assert.True(rewind.GetProperty("result").GetProperty("view").GetProperty("converting").GetBoolean(), front.Trace);
+
+        var f10 = front.Key(VirtualKeys.F10);
+        Assert.Equal("kyou", f10.GetProperty("result").GetProperty("view").GetProperty("text").GetString(), front.Trace);
+        front.Key('\n');
+        Assert.Equal("kyou", front.Document, front.Trace);
+    }
+
+    [Fact]
     public static void AltTap_SetsTheModeWithTheSetting()
     {
         // 左右の Alt の押下を KeyPressed、解放を KeyReleased で受け取り、単独押しかは本体が決める (Windows のフロント)

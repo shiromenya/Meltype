@@ -417,8 +417,12 @@ internal static class ImeSession
         if (vk is VirtualKeys.Kana or VirtualKeys.Convert or VirtualKeys.NonConvert && plain)
         {
             if (HandleRoleKey(state, env, vk) is { } role) return role;
-            // 入力中の無変換は、英数キーと同じく確定してから英数にする。入力中の変換・かなは変換ボックスのキー
-            var switches = composing ? vk == VirtualKeys.NonConvert : !(vk == VirtualKeys.Convert && ShowsJapanese(state, before, settings) && field?.Selection is { Length: > 0 });
+            // 入力中の無変換は、英数キーと同じく確定してから英数にする。入力中の変換・かなは変換ボックスのキー。
+            // 未入力でも、日本語モードで選択範囲の再変換または確定直後の巻き戻しができるなら変換ボックスへ渡す。
+            var switches = composing
+                ? vk == VirtualKeys.NonConvert
+                : !(vk == VirtualKeys.Convert && ShowsJapanese(state, before, settings) &&
+                    (field?.Selection is { Length: > 0 } || CanDeleteSurrounding(state) && state.Composition.Last.Rewind is not null));
             if (switches && !IsThumbKey(state, vk, settings))
             {
                 return key.Repeat ? Consumed : Switch(state, env, vk != VirtualKeys.NonConvert, before, toggle: false);

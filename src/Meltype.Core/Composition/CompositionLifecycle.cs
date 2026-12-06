@@ -228,7 +228,7 @@ internal static class CompositionLifecycle
     }
 
     /// <summary>フォーカスが変わったときなど。前の入力欄の文脈を持ち越さない。</summary>
-    internal static void ResetContext(CompositionState state) => state.Last = state.Last with { Own = null, Correctable = [] };
+    internal static void ResetContext(CompositionState state) => state.Last = state.Last with { Own = null, Correctable = [], Rewind = null };
 
     /// <summary>直前の語を確定し直さない (キャレットが動いたかもしれない・確定し直した・確定し直せない語を確定した)。</summary>
     internal static void ForgetCorrectable(CompositionState state) => state.Last = state.Last with { Correctable = [] };

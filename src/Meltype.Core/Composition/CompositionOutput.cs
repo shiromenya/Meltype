@@ -39,7 +39,7 @@ internal static class CompositionOutput
         consumed &= !output.PassedCurrent;
         if (output.PendingDelete > 0) CompositionOutput.Add(state, output, "");
         // アプリに渡したキーの文字は、確定した文字の続きとしては分からない
-        if (!consumed && typed) state.Last = state.Last with { Committed = "" };
+        if (!consumed && typed) state.Last = state.Last with { Committed = "", Rewind = null };
         // 操作ガイドを出さない設定では、入力に応じた案内 (手動判定の提案・予測など) だけ。どのフロントもこの表示を受け取る
         var view = state.Out.View is { } shown ? SessionResult.ForFront(shown, env.Settings.ShowsGuide, env.Settings.NumberKeysSelectCandidates) : null;
         var result = new SessionResult(consumed, output.Commits.ToList(), view);
@@ -73,6 +73,17 @@ internal static class CompositionOutput
     {
         env.Output.PendingDelete += count;
         CompositionOutput.Add(state, env.Output, NotationRules.Write(replacement + current, env.Settings.Punctuation), NotationRules.Write(current, env.Settings.Punctuation));
+    }
+
+    /// <summary>
+    /// 確定直後の巻き戻し: キャレットの前の確定済みの文字 text を直ちに消す。同じ出来事の中で変換の文脈を計算するときにも、消した後の文字として読めるようにする。
+    /// </summary>
+    public static void DeleteBackward(CompositionState state, CompositionEnv env, string text)
+    {
+        var output = env.Output;
+        output.PendingExpect = text.Length > 0 ? text : null;
+        output.PendingDelete += text.Length;
+        Add(state, output, "");
     }
 
     /// <summary>

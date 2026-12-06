@@ -328,6 +328,10 @@ internal static class CompositionCommit
     /// <summary>確定して入力する。確定した文字列を、次の入力の文脈として覚えておく。</summary>
     internal static void CommitText(CompositionState state, CompositionEnv env, ComposedText text, bool english, string raw = "", bool chosen = false, bool preserveText = false, string rule = "")
     {
+        var rewindInput = state.Scene is CompositionScene.WithInput active && active.Input.Reconversion is null
+            ? (Text: active.Input.Text, Private: CompositionLifecycle.IsPrivate(active.Input, env))
+            : ((CompositionTextState Text, bool Private)?)null;
+        var previousOwn = state.Last.Own;
         if (state.Scene is CompositionScene.WithInput scene) LogCommit(scene, env, text.Text, rule);
         var spaceIntended = state.Scene is CompositionScene.Converting { Conversion.StartedBy: ConversionTrigger.Space };
         var afterEnglish = env.Context().PrecedingEnglish == true;
@@ -357,8 +361,41 @@ internal static class CompositionCommit
         }
         // 設定「カッコを打ったら中にカーソルを移動」: カッコの組だけを確定したら、中に入る (issue #72)。
         // 確定に付けて返す (キーをアプリに通して動かすと、確定に使ったキーまでアプリに通ってしまう: #991・#1353・#1404・#1581)。
+        var movedCaretBack = false;
         if (env.Settings.CursorIntoBrackets && text.Length == 2 && BracketPairs.Contains(text.Text))
+        {
             CompositionOutput.MoveCaretBackward(env, 1);
+            movedCaretBack = true;
+        }
+        var written = NotationRules.Write(text, env.Settings.Punctuation);
+        // 確定直後の巻き戻し用: カッコの中へキャレットを動かしたときは末尾にいないので対象外にする。
+        state.Last = state.Last with
+        {
+            Rewind = !movedCaretBack && rewindInput is { } ri && written.Length > 0
+                ? new RewindCommit(written, ri.Text, ri.Private, corrected is null ? previousOwn : null)
+                : null,
+        };
+    }
+
+    /// <summary>確定直後に変換キーを押したとき、直前に確定した文字を消して確定前の打鍵 (元のローマ字を含む) を変換ボックスへ戻す。</summary>
+    internal static bool TryRewind(CompositionState state, CompositionEnv env)
+    {
+        if (!env.CanDeleteBackward || state.Last.Rewind is not { } rewind) return false;
+        if (CompositionOutput.RawBefore(env) is { } caretBefore && !caretBefore.EndsWith(rewind.Text, StringComparison.Ordinal))
+        {
+            Diagnostics.Log.Decision($"キャレットの位置が変わっているので確定直後の巻き戻しをしません: {Diagnostics.Log.Text(rewind.Text)}");
+            state.Last = state.Last with { Rewind = null };
+            return false;
+        }
+        Diagnostics.Log.Decision($"確定直後の入力を変換ボックスへ巻き戻しました: {Diagnostics.Log.Text(rewind.Text)}");
+        CompositionOutput.DeleteBackward(state, env, rewind.Text);
+        state.Last = state.Last with { Own = rewind.PreviousOwn, Correctable = [], Rewind = null };
+        var begun = CompositionLifecycle.Begin(state, env, privateInput: rewind.Private);
+        var restored = CompositionText.Automatic(CompositionText.MergeTail(rewind.Input));
+        var updated = CompositionLifecycle.UpdateInput(state, begun, begun with { Text = restored });
+        if (!CompositionLifecycle.IsProtectedInput(updated))
+            ConversionStart.StartConversion(state, updated.Input, env);
+        return true;
     }
 
     private static bool HasEnglishSegment(CompositionTextState text, CompositionEnv env) =>
