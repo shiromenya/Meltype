@@ -157,6 +157,44 @@ internal static class SnippetTrigger
     private static bool IsTyped(string mark, string word) =>
         mark is [var m] && word.Length > 0 && word[0] == m && word.Skip(1).All(SnippetStore.IsNameChar);
 
+    /// <summary>
+    /// 定型文の $0 をカーソル位置として展開し、出力文字列と末尾から左へ戻す文字数 (CaretBack) を返す。
+    /// $$0 はリテラルの $0 として展開する。$0 が複数ある場合は最初の位置をカーソル位置とし、残りは除去する。
+    /// </summary>
+    public static (string Text, int CaretBack) Expand(string template)
+    {
+        if (!template.Contains("$0", StringComparison.Ordinal)) return (template, 0);
+        var sb = new StringBuilder(template.Length);
+        var caretIndex = -1;
+        for (var i = 0; i < template.Length; i++)
+        {
+            if (i + 2 < template.Length && template[i] == '$' && template[i + 1] == '$' && template[i + 2] == '0')
+            {
+                sb.Append("$0");
+                i += 2;
+                continue;
+            }
+            if (i + 1 < template.Length && template[i] == '$' && template[i + 1] == '0')
+            {
+                if (caretIndex < 0) caretIndex = sb.Length;
+                i++;
+                continue;
+            }
+            sb.Append(template[i]);
+        }
+        var text = sb.ToString();
+        if (caretIndex < 0 || caretIndex == text.Length) return (text, 0);
+        // 末尾からカーソル位置までの移動回数 (\r\n は 1 回の移動として数える)
+        var after = text[caretIndex..];
+        var caretBack = 0;
+        for (var i = 0; i < after.Length; i++)
+        {
+            if (after[i] == '\r' && i + 1 < after.Length && after[i + 1] == '\n') i++;
+            caretBack++;
+        }
+        return (text, caretBack);
+    }
+
     // 空白の後ろ (無ければ先頭から)
     private static string Word(string before) => before[(before.LastIndexOfAny([' ', '\t', '\n', '\r', '\u3000']) + 1)..];
 }

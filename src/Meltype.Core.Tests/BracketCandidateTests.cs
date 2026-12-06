@@ -360,6 +360,23 @@ public static class BracketCandidateTests
     }
 
     [Fact]
+    public static void Brackets_CursorIntoBracketsAlsoEntersQuoteAndBacktickPairs()
+    {
+        foreach (var (typed, expected) in new[] { ("``", "``"), ("''", "’’") })
+        {
+            var on = new TypingHarness.Keyboard { CursorIntoBrackets = true };
+            on.Type(typed + "\n");
+            Assert.Equal(expected, on.Host.Document);
+            Assert.Contains("down:25", on.Host.Events);
+
+            var off = new TypingHarness.Keyboard { CursorIntoBrackets = false };
+            off.Type(typed + "\n");
+            Assert.Equal(expected, off.Host.Document);
+            Assert.DoesNotContain("down:25", off.Host.Events);
+        }
+    }
+
+    [Fact]
     public static void Brackets_ClosingMatchesUnclosedOpenerInSameGroup()
     {
         var cases = new (string Preceding, string Typed, string ExpectedFirst, CandidateNote ExpectedNote)[]

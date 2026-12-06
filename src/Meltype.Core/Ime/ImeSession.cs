@@ -474,10 +474,12 @@ internal static class ImeSession
         if (vk == VirtualKeys.Escape && last is { } undo)
             return new SessionResult(true, [new TextEdit(undo.Text.Length, undo.Typed, undo.Text)], null);
         if (vk is VirtualKeys.Space or VirtualKeys.Tab && !key.Shift && SnippetTrigger.TypedBefore(settings.SnippetMark, before) is { } typed &&
-            env.Environment.Snippets.Get(typed[1..]) is { } text)
+            env.Environment.Snippets.Get(typed[1..]) is { } rawText)
         {
-            state.LastSnippet = (text, typed);
-            return new SessionResult(true, [new TextEdit(typed.Length, text, typed)], null);
+            var (text, caretBack) = SnippetTrigger.Expand(rawText);
+            // カーソルを途中へ戻したときは末尾にいないため、Esc の後方削除で意図しない文字を消さないよう取り消し対象にしない。
+            state.LastSnippet = caretBack == 0 ? (text, typed) : null;
+            return new SessionResult(true, [new TextEdit(typed.Length, text, typed, CaretBack: caretBack)], null);
         }
         return key.Ch is > 0 and < 0x10000 && SnippetTrigger.PassesThrough(settings.SnippetMark, before, (char)key.Ch) ? PassThrough(state, env) : null;
     }

@@ -2013,6 +2013,55 @@ public static class ImeContractTests
     }
 
     [Fact]
+    public static void Snippets_ExpandCursorPlaceholderAndMoveCaretBack()
+    {
+        static IEnumerable<int> Plain(JsonElement output) => output.GetProperty("state").GetProperty("capture").GetProperty("shortcuts").EnumerateArray()
+            .Where(k => k.GetProperty("modifiers").GetInt32() == 0).Select(k => k.GetProperty("vk").GetInt32());
+
+        // $0 でカーソル位置を指定した定型文は、$0 を除いた文字列を確定し、末尾から左へ戻す文字数 (moveCaretBack) を返す
+        var front = new Front();
+        front.Snippets.Set("link", "[$0]()");
+        front.Key(0xBA, ';');
+        front.Type("link");
+        var expanded = front.Key(' ');
+        var commit = Commits(expanded)[0];
+        Assert.Equal("[]()", commit.GetProperty("text").GetString(), front.Trace);
+        Assert.Equal(3, commit.GetProperty("moveCaretBack").GetInt32(), front.Trace);
+        Assert.DoesNotContain(VirtualKeys.Escape, Plain(expanded));
+
+        // 複数行コードフェンスでも真ん中の行へカーソルを戻す
+        var code = new Front();
+        code.Snippets.Set("code", "```\n$0\n```");
+        code.Key(0xBA, ';');
+        code.Type("code");
+        var codeCommit = Commits(code.Key(' '))[0];
+        Assert.Equal("```\n\n```", codeCommit.GetProperty("text").GetString(), code.Trace);
+        Assert.Equal(4, codeCommit.GetProperty("moveCaretBack").GetInt32(), code.Trace);
+        Assert.True(codeCommit.GetProperty("insertByPaste").GetBoolean(), code.Trace);
+
+        // $$0 はリテラルの $0 として展開し、単体の $$0 はカーソル移動しないので Esc 取り消しも維持する
+        var escaped = new Front();
+        escaped.Snippets.Set("price", "price $$0 is $0円");
+        escaped.Key(0xBA, ';');
+        escaped.Type("price");
+        var priceCommit = Commits(escaped.Key(' '))[0];
+        Assert.Equal("price $0 is 円", priceCommit.GetProperty("text").GetString(), escaped.Trace);
+        Assert.Equal(1, priceCommit.GetProperty("moveCaretBack").GetInt32(), escaped.Trace);
+
+        var literal = new Front();
+        literal.Snippets.Set("lit", "$$0");
+        literal.Key(0xBA, ';');
+        literal.Type("lit");
+        var litExpanded = literal.Key(' ');
+        Assert.Equal("$0", Commits(litExpanded)[0].GetProperty("text").GetString(), literal.Trace);
+        Assert.Equal(0, Commits(litExpanded)[0].GetProperty("moveCaretBack").GetInt32(), literal.Trace);
+        Assert.Contains(VirtualKeys.Escape, Plain(litExpanded));
+
+        // CRLF は 1 回の移動として数える
+        Assert.Equal(("a\r\n\r\nb", 2), SnippetTrigger.Expand("a\r\n$0\r\nb"));
+    }
+
+    [Fact]
     public static void OsOpenState_IsFollowed()
     {
         // アプリ・Windows が IME を閉じた (パスワード欄への移動など): 次の出来事の open で本体のモードを合わせる
