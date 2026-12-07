@@ -100,6 +100,7 @@ internal static class UtilityConversions
         new RepeatedPeriodsConversion(),
         new CalculatorConversion(),
         new SlashDateConversion(),
+        new TimeRangeConversion(),
         new GitHubIssueConversion(),
         new FunctionConversion(),
         new TypedDateConversion(),
