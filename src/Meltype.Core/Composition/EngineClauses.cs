@@ -162,11 +162,12 @@ internal static class EngineClauses
             IsListedReading: reading => env.Services.Candidates?.Contains(reading) == true,
             Convert: (reading, text) => Convert(env, reading, text, zenzai),
             StartsWithSuruForm: reading => WordJudge.SuruForms.Any(reading.StartsWith));
-        return [.. AnswerFixes.Fix(parts, kana, before, context).Select(a => (Clause)new Clause.Japanese(a.Reading, [.. a.Candidates])
+        List<Clause> clauses = [.. AnswerFixes.Fix(parts, kana, before, context).Select(a => (Clause)new Clause.Japanese(a.Reading, [.. a.Candidates])
         {
             EngineAnswer = a.Engine, Zenzai = a.Zenzai,
             EngineCandidates = result is not null ? a.EngineCandidates ?? [] : null,
         })];
+        return DocumentConsistency.PreferFromContext(env, clauses, before);
     }
 
     /// <summary>打ったものに英数字があるか (打った記号を戻すか決める <see cref="AnswerFixes"/>・<see cref="KeepTypedSymbols"/> が見る。ライブ変換の控えの key にも入れる)。</summary>
