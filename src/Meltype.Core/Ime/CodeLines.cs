@@ -101,13 +101,14 @@ internal static class CodeLines
     }
 
     /// <summary>
-    /// 次に打つキーが、コードの行なので英数のままアプリに通るか (入力モードの表示に使う)。
+    /// 次に打つキーが、コードの行（または一般入力欄の Markdown コードブロック内のコード行）なので英数のままアプリに通るか (入力モードの表示に使う)。
     /// before はキャレットの前。
     /// </summary>
     internal static bool CodeEnglishAt(ImeSessionState state, string? before, Settings settings)
     {
-        if (state.Code is not { } code || ImeSession.Direct(state) || CompositionController.IsComposing(state.Composition)) return false;
-        return !code.JapaneseLine && CodeLineKind(state, before, settings) == LineKind.Code;
+        if (ImeSession.Direct(state) || CompositionController.IsComposing(state.Composition)) return false;
+        if (state.Code is { } code) return !code.JapaneseLine && CodeLineKind(state, before, settings) == LineKind.Code;
+        return LineContext.FencedCodeBlockKind(before, settings) == LineKind.Code;
     }
 
     /// <summary>
@@ -134,13 +135,21 @@ internal static class CodeLines
     /// <summary>キャレットの位置の種類。キャレットの前が分からない入力欄 (周辺文字列を返さないターミナル) はコードの行とする (日本語にするには SetCodeLine)。</summary>
     internal static LineKind CodeLineKind(ImeSessionState state, string? before, Settings settings) => before is null ? LineKind.Code : LineContext.ClassifyText(before, settings, CodeTerminal(state));
 
+    /// <summary>キャレットの位置の種類。コードの入力欄または Markdown コードブロック内で入力していないときだけ返す。ほかは null。</summary>
+    internal static LineKind? LineKindAt(ImeSessionState state, string? before, Settings settings) =>
+        CompositionController.IsComposing(state.Composition) ? null
+        : CodeInput(state) ? CodeLineKind(state, before, settings)
+        : LineContext.FencedCodeBlockKind(before, settings);
+
     /// <summary>
     /// 文字列を閉じる引用符か。英数のままアプリに通す (打っている途中の日本語は確定する。空の文字列 "" を閉じるときも)。
     /// 変換中の before は、変換中の文字より前 (フロントが渡す)。
     /// </summary>
     internal static bool ClosesString(ImeSessionState state, char? ch, bool modifier, string? before, Settings settings) =>
-        CodeInput(state) && !ImeSession.Direct(state) && !modifier && ch is '"' or '\'' or '`' && before is { } line &&
-        CodeLineKind(state, line, settings) == LineKind.String && CodeLineKind(state, line + ch, settings) == LineKind.Code;
+        !ImeSession.Direct(state) && !modifier && ch is '"' or '\'' or '`' && before is { } line &&
+        (CodeInput(state)
+            ? CodeLineKind(state, line, settings) == LineKind.String && CodeLineKind(state, line + ch, settings) == LineKind.Code
+            : LineContext.FencedCodeBlockKind(line, settings) == LineKind.String && LineContext.FencedCodeBlockKind(line + ch, settings) == LineKind.Code);
 
     /// <summary>
     /// コードの行のキーを、変換せずにアプリに通すか。lineKind はキャレットの位置の種類 (コードの入力欄で入力していないときだけ。ほかは null)。

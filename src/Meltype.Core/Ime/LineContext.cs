@@ -405,6 +405,91 @@ internal static class LineContext
     private static bool StartsWithIgnoreCase(string text, int index, string value) =>
         index + value.Length <= text.Length && string.Compare(text, index, value, 0, value.Length, StringComparison.OrdinalIgnoreCase) == 0;
 
+    /// <summary>
+    /// 一般の文章入力欄で、キャレットが Markdown のフェンスコードブロック（``` または ~~~）の中にあるか判定し、
+    /// 中にあればそのコードブロック内の種類（Code / Comment / String）を返す。外にあれば null。
+    /// 開始フェンス行そのもの（```python など言語名を入力中）は Code として扱う。
+    /// </summary>
+    public static LineKind? FencedCodeBlockKind(string? before, Settings settings)
+    {
+        if (string.IsNullOrEmpty(before)) return null;
+        // 長文でも O(1) で終えるよう末尾 4,000 文字以内に限定する（先頭が途中行にならないよう次の改行から読む）
+        var startOffset = 0;
+        if (before.Length > 4000)
+        {
+            var nextNewline = before.IndexOf('\n', before.Length - 4000);
+            if (nextNewline < 0) return null;
+            startOffset = nextNewline + 1;
+        }
+
+        var fenceChar = '\0';
+        var fenceLength = 0;
+        var contentStart = -1;
+        var onOpeningLine = false;
+
+        for (var at = startOffset; at <= before.Length;)
+        {
+            var newline = at < before.Length ? before.IndexOf('\n', at) : -1;
+            var isLastLine = newline < 0;
+            var lineEnd = isLastLine ? before.Length : newline;
+            var line = before.AsSpan(at, lineEnd - at).TrimEnd('\r');
+
+            if (TryParseFence(line, out var ch, out var run, out var rest))
+            {
+                if (fenceChar == '\0')
+                {
+                    // CommonMark: ` フェンスの info string に ` が含まれる行はインラインコードでありフェンスではない
+                    if (ch != '`' || rest.IndexOf('`') < 0)
+                    {
+                        fenceChar = ch;
+                        fenceLength = run;
+                        onOpeningLine = isLastLine;
+                        contentStart = isLastLine ? before.Length : newline + 1;
+                    }
+                }
+                else if (ch == fenceChar && run >= fenceLength && rest.IsWhiteSpace() && !isLastLine)
+                {
+                    fenceChar = '\0';
+                    fenceLength = 0;
+                    contentStart = -1;
+                    onOpeningLine = false;
+                }
+            }
+
+            if (isLastLine) break;
+            at = newline + 1;
+        }
+
+        if (fenceChar == '\0') return null;
+        if (onOpeningLine) return LineKind.Code;
+        return ClassifyText(before[contentStart..], settings, terminal: false);
+    }
+
+    private static bool TryParseFence(ReadOnlySpan<char> line, out char fenceChar, out int run, out ReadOnlySpan<char> rest)
+    {
+        var i = 0;
+        // CommonMark 準拠: 行頭インデントは半角スペース最大 3 文字まで
+        while (i < line.Length && i < 3 && line[i] == ' ') i++;
+        if (i < line.Length && line[i] is '`' or '~')
+        {
+            var ch = line[i];
+            var start = i;
+            while (i < line.Length && line[i] == ch) i++;
+            var count = i - start;
+            if (count >= 3)
+            {
+                fenceChar = ch;
+                run = count;
+                rest = line[i..];
+                return true;
+            }
+        }
+        fenceChar = '\0';
+        run = 0;
+        rest = [];
+        return false;
+    }
+
     /// <summary>ウィンドウのタイトルが文章のファイル (README.md など) を開いているか。コードエディターでも文章なら「一般」として扱う。</summary>
     public static bool IsDocumentTitle(string title)
     {

@@ -443,7 +443,7 @@ internal static class ImeSession
         }
         var now = env.TimeMs();
         if (DirectEnglishWord(state) && (EndsEnglishWord(ch) || before is [.., var last] && EndsEnglishWord(last))) CompositionController.LeaveEnglishWord(state.Composition);
-        var lineKind = CodeLines.CodeInput(state) && !IsComposing(state) ? CodeLines.CodeLineKind(state, before, settings) : (LineKind?)null;
+        var lineKind = CodeLines.LineKindAt(state, before, settings);
         var slashAtStart = SlashAtStart(state, ch, modifier, before, lineKind, settings);
         if (Direct(state) && (!settings.DirectModeAutoDetect || DirectEnglishWord(state)) || !settings.Enabled ||
             CodeLines.PassesKey(state, ch, modifier, before, lineKind, settings) || PassesSigilWord(state, ch, modifier, before, lineKind, slashAtStart, settings))
