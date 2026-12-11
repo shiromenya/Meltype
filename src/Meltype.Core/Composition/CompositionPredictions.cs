@@ -32,6 +32,12 @@ internal static class CompositionPredictions
         var raw = CompositionText.Raw(read);
         if (env.Services.Predictor is not { } predictor) return [];
         IEnumerable<string> PredictEnglish() => Predictor.PredictEnglish(raw).Select(w => RewriteRules.Word(w, env.Rewriting).Text);
+        IEnumerable<string> PredictContextIdentifiers()
+        {
+            if (env.PrivateField || input.Learning.Private) return [];
+            var context = env.Context();
+            return ContextIdentifiers.Predict(raw, context.PrecedingText, context.FollowingText);
+        }
         var predictions = new List<Prediction>();
         void Add(IEnumerable<string> words, string before, string reading)
         {
@@ -47,6 +53,8 @@ internal static class CompositionPredictions
         Add(UtilityConversions.Predictions(Sentences.UtilityInputOf(input.Text, env, japanese ? kana : null, direct)), "", japanese ? kana : raw);
         if (alphanumeric)
         {
+            // 前後の文章にある識別子・英単語を辞書候補より先に出す（学習履歴は汚さない）
+            Add(PredictContextIdentifiers(), "", raw);
             // 英単語 1 語の打ちかけ (decis → decisions)
             if (raw.All(char.IsAsciiLetter)) Add(PredictEnglish(), "", raw);
             return predictions;
@@ -63,6 +71,8 @@ internal static class CompositionPredictions
                 if (env.Settings.EnglishNamePredictions) Add(Connected(Predictor.PredictEnglishNames(reading)), before, reading);
             }
         }
+        // 前後の文章にある長い識別子や頭字語 (uas → UserAuthenticationService) は、ローマ字として見えている途中でも 3 文字以上から補完候補に出す
+        if (raw.Length >= 3) Add(PredictContextIdentifiers(), "", raw);
         // 長い英単語は、打ち終わるまでローマ字として見えていることがある (decis → でしs)。英字だけを 4 文字以上打っていれば英単語の続きも出す
         if (raw.Length >= 4 && raw.All(char.IsAsciiLetter)) Add(PredictEnglish(), "", raw);
         return predictions;
