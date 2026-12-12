@@ -172,6 +172,7 @@ final class KeyboardPresentationModel: ObservableObject {
             let event = ImeEventFactory.committedByApp(field: currentFacts(), focusLeft: true)
             _ = session.handle(eventJSON: event)
         }
+        showingEmoji = false
         adapter.clear()
         candidateBar.candidates = []
         candidateBar.selectedIndex = nil
@@ -185,9 +186,11 @@ final class KeyboardPresentationModel: ObservableObject {
         triggerHapticIfEnabled()
         switch action {
         case .nextInputMode:
+            commitPendingCompositionIfNeeded()
             hostController?.advanceToNextInputMode()
 
         case .dismissKeyboard:
+            commitPendingCompositionIfNeeded()
             hostController?.dismissKeyboard()
 
         case .switchLayout(let target):
@@ -543,11 +546,19 @@ public final class KeyboardViewController: UIInputViewController {
         self.hostingController = hc
     }
 
+    override public func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // 設定アプリで変更したキーボードの高さや入力欄の属性を再表示時に即座に反映する
+        updateHeightConstraint(for: view.bounds.size)
+        updatePadLayoutFlags(for: view.bounds.size)
+        model.refreshFieldTraitsAndFocus(entered: true)
+    }
+
     override public func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
         coordinator.animate { [weak self] _ in
             guard let self else { return }
-            self.heightConstraint?.constant = Self.preferredHeight(for: size)
+            self.updateHeightConstraint(for: size)
             self.updatePadLayoutFlags(for: size)
             self.view.layoutIfNeeded()
         }
@@ -556,17 +567,21 @@ public final class KeyboardViewController: UIInputViewController {
     override public func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let size = view.bounds.size
-        let targetHeight = Self.preferredHeight(for: size)
-        if heightConstraint?.constant != targetHeight {
-            heightConstraint?.constant = targetHeight
-        }
+        updateHeightConstraint(for: size)
         updatePadLayoutFlags(for: size)
     }
 
     override public func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
-        heightConstraint?.constant = Self.preferredHeight(for: view.bounds.size)
+        updateHeightConstraint(for: view.bounds.size)
         updatePadLayoutFlags(for: view.bounds.size)
+    }
+
+    private func updateHeightConstraint(for size: CGSize) {
+        let targetHeight = Self.preferredHeight(for: size)
+        if let constraint = heightConstraint, abs(constraint.constant - targetHeight) > 0.5 {
+            constraint.constant = targetHeight
+        }
     }
 
     private func updatePadLayoutFlags(for size: CGSize) {
@@ -583,19 +598,10 @@ public final class KeyboardViewController: UIInputViewController {
     }
 
     private static func preferredHeight(for size: CGSize) -> CGFloat {
-        if isPadFullWidth(for: size) {
-            // iPad 純正キーボード準拠: 横向き (>= 900pt) 420pt / 縦向き 368pt
-            // ※ view.bounds.size はキーボード自身の枠サイズ (常に横長) のため width 閾値で判定する
-            if size.width >= 900 {
-                return 420
-            }
-            return 368
-        }
-        // iPhone 横向き (>= 500pt) は 216pt、iPhone 縦向き・iPad フローティング (< 500pt) は 278pt
-        if size.width >= 500 {
-            return 216
-        }
-        return 278
+        CGFloat(CoreConfig.preferredKeyboardHeight(
+            width: Double(size.width),
+            isPadFullWidth: isPadFullWidth(for: size)
+        ))
     }
 
     override public func viewWillDisappear(_ animated: Bool) {
@@ -882,6 +888,7 @@ private struct FlickablePadKeyView: View {
                     .font(.system(size: 24, weight: .regular))
                     .foregroundStyle(isFlickingDown ? Color.secondary.opacity(0.4) : Color.primary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             }
             .padding(.top, 6)
             .padding(.bottom, 8)
@@ -1065,6 +1072,8 @@ private struct StandardKeyView: View {
                         weight: .regular
                     ))
                     .foregroundStyle(foregroundColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                     .padding(.horizontal, contentAlignment == .center ? 0 : 14)
                     .padding(.bottom, contentAlignment == .center ? 0 : 10)
             }

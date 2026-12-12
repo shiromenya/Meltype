@@ -16,6 +16,10 @@ public final class CoreConfig: @unchecked Sendable {
     public static let spaceWidthFull = "FullWidth"
 
     public static let hapticsDefaultsKey = "ios.hapticsEnabled"
+    public static let keyboardHeightScaleDefaultsKey = "ios.keyboardHeightScale"
+    public static let minKeyboardHeightScale: Double = 0.80
+    public static let maxKeyboardHeightScale: Double = 1.35
+    public static let defaultKeyboardHeightScale: Double = 1.0
 
     public let directoryURL: URL
     public var fileURL: URL { directoryURL.appendingPathComponent("config.json") }
@@ -55,6 +59,45 @@ public final class CoreConfig: @unchecked Sendable {
             let defaults = UserDefaults(suiteName: appGroupIdentifier) ?? .standard
             defaults.set(newValue, forKey: hapticsDefaultsKey)
         }
+    }
+
+    public static func clampKeyboardHeightScale(_ scale: Double) -> Double {
+        guard scale.isFinite else { return defaultKeyboardHeightScale }
+        return min(maxKeyboardHeightScale, max(minKeyboardHeightScale, scale))
+    }
+
+    public static var keyboardHeightScale: Double {
+        get {
+            let defaults = UserDefaults(suiteName: appGroupIdentifier) ?? .standard
+            guard defaults.object(forKey: keyboardHeightScaleDefaultsKey) != nil else {
+                return defaultKeyboardHeightScale
+            }
+            return clampKeyboardHeightScale(defaults.double(forKey: keyboardHeightScaleDefaultsKey))
+        }
+        set {
+            let defaults = UserDefaults(suiteName: appGroupIdentifier) ?? .standard
+            defaults.set(clampKeyboardHeightScale(newValue), forKey: keyboardHeightScaleDefaultsKey)
+        }
+    }
+
+    /// 画面幅・端末種別とユーザー設定の倍率から、キーボード全体の推奨高さ (pt、整数丸め) を計算する。
+    public static func preferredKeyboardHeight(
+        width: Double,
+        isPadFullWidth: Bool,
+        scale: Double = keyboardHeightScale
+    ) -> Double {
+        let base: Double
+        if isPadFullWidth {
+            // iPad 純正キーボード準拠: 横向き (>= 900pt) 420pt / 縦向き 368pt
+            base = width >= 900 ? 420 : 368
+        } else if width >= 500 {
+            // iPhone 横向き・ワイド表示 (>= 500pt)
+            base = 216
+        } else {
+            // iPhone 縦向き・iPad フローティング (< 500pt)
+            base = 278
+        }
+        return (base * clampKeyboardHeightScale(scale)).rounded()
     }
 
     public func boolean(forKey key: String) -> Bool? {

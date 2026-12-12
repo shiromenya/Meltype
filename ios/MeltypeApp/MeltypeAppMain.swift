@@ -41,6 +41,7 @@ final class SettingsViewModel: ObservableObject {
     @Published var liveConversion: Bool
     @Published var fullWidthSpace: Bool
     @Published var hapticsEnabled: Bool
+    @Published var keyboardHeightScale: Double
     @Published var sampleText: String = ""
     @Published var words: [UserWordEntry] = []
     @Published var errorMessage: String?
@@ -59,6 +60,7 @@ final class SettingsViewModel: ObservableObject {
         self.liveConversion = config.liveConversion
         self.fullWidthSpace = config.fullWidthSpace
         self.hapticsEnabled = CoreConfig.hapticsEnabled
+        self.keyboardHeightScale = CoreConfig.keyboardHeightScale
         reloadDictionary()
     }
 
@@ -75,6 +77,12 @@ final class SettingsViewModel: ObservableObject {
     func updateHaptics(_ enabled: Bool) {
         hapticsEnabled = enabled
         CoreConfig.hapticsEnabled = enabled
+    }
+
+    func updateKeyboardHeightScale(_ scale: Double) {
+        let clamped = CoreConfig.clampKeyboardHeightScale((scale * 20).rounded() / 20)
+        keyboardHeightScale = clamped
+        CoreConfig.keyboardHeightScale = clamped
     }
 
     func previewHiragana(_ input: String) -> String {
@@ -159,6 +167,18 @@ final class SettingsViewModel: ObservableObject {
 }
 
 struct MainSettingsView: View {
+    private struct HeightPreset: Identifiable {
+        let id: String
+        let scale: Double
+    }
+
+    private static let heightPresets: [HeightPreset] = [
+        HeightPreset(id: "小", scale: 0.85),
+        HeightPreset(id: "標準", scale: 1.0),
+        HeightPreset(id: "大", scale: 1.15),
+        HeightPreset(id: "特大", scale: 1.30),
+    ]
+
     @StateObject private var model = SettingsViewModel()
 
     var body: some View {
@@ -198,6 +218,44 @@ struct MainSettingsView: View {
                         get: { model.hapticsEnabled },
                         set: { model.updateHaptics($0) }
                     ))
+                }
+
+                Section("キーボードの高さ") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("サイズ倍率")
+                            Spacer()
+                            Text("\(Int((model.keyboardHeightScale * 100).rounded()))%")
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                        Slider(
+                            value: Binding(
+                                get: { model.keyboardHeightScale },
+                                set: { model.updateKeyboardHeightScale($0) }
+                            ),
+                            in: CoreConfig.minKeyboardHeightScale...CoreConfig.maxKeyboardHeightScale,
+                            step: 0.05
+                        )
+                        HStack(spacing: 8) {
+                            ForEach(Self.heightPresets) { preset in
+                                let isSelected = abs(model.keyboardHeightScale - preset.scale) < 0.01
+                                if isSelected {
+                                    Button(preset.id) { model.updateKeyboardHeightScale(preset.scale) }
+                                        .buttonStyle(.borderedProminent)
+                                        .controlSize(.small)
+                                } else {
+                                    Button(preset.id) { model.updateKeyboardHeightScale(preset.scale) }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
+                                }
+                            }
+                        }
+                        Text("変更は次にキーボードを表示したとき（上の「試し打ち」欄など）から反映されます。キーボードと設定を共有するには「フルアクセスを許可」をオンにしてください。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
                 }
 
                 Section("辞書") {
