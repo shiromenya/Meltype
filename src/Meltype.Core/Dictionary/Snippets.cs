@@ -112,7 +112,7 @@ public sealed class SnippetStore
         return parsed.Count;
     }
 
-    private static IEnumerable<(string Name, string Text)> Parse(string json)
+    internal static IEnumerable<(string Name, string Text)> Parse(string json)
     {
         var loaded = JsonSerializer.Deserialize(json, SnippetJsonContext.Default.Snippets) ?? [];
         foreach (var (name, text) in loaded)

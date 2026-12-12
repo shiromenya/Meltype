@@ -530,6 +530,10 @@ public sealed class Settings
     [Category("学習"), DisplayName("英語 / 日本語を前の文脈ごとに覚える")]
     public bool ContextualLearning { get; set; }
 
+    [Category("学習"), DisplayName("同期フォルダー"),
+     Description("OneDrive・iCloud Drive などの同期するフォルダー。同じフォルダーを指定した PC どうしで、学習データ・ユーザー辞書・定型文を合体します。空なら同期しません。")]
+    public string SyncFolder { get; set; } = "";
+
     // 打った時刻 (日・時間帯) を残すので、使う人が自分で選ぶまで数えない
     [Category("打鍵数・ログ"), DisplayName("打鍵数"),
      Description("打った文字は保存しません。")]
@@ -641,7 +645,7 @@ public sealed class Settings
     /// </summary>
     private static readonly string[] LocalKeys =
     [
-        nameof(ZenzaiServerPath), nameof(ZenzaiModelPath), nameof(ZenzaiDevice),
+        nameof(ZenzaiServerPath), nameof(ZenzaiModelPath), nameof(ZenzaiDevice), nameof(SyncFolder),
         nameof(FileLog), nameof(LogTypedText), nameof(AllowInjectedInput),
     ];
 
@@ -998,6 +1002,7 @@ public sealed class Settings
         }
         ShortcutExclusions = excluded;
         ZenzaiDevice = ZenzaiDevice?.Trim() ?? "";
+        SyncFolder = SyncFolder?.Trim() ?? "";
         // 数値で書いた config.json の、今は無い番号 (消した IME 自動切替・両方を判定) は初期値にする
         if (!Enum.IsDefined(Mode)) Mode = InputMode.Tsf;
         if (!Enum.IsDefined(InputStyle)) InputStyle = InputStyle.Romaji;

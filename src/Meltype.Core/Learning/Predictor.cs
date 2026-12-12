@@ -14,7 +14,7 @@ namespace Meltype.Learning;
 /// </summary>
 internal sealed class PhraseHistory
 {
-    private const int MaxEntries = 3000;
+    internal const int MaxEntries = 3000;
     private readonly string? _path;
     private Dictionary<(string Reading, string Text), (int Count, long Used)> _entries;
     // 裏のスレッドからも消す (MeltypeRuntime.ForgetZenzaiHallucinations) ので、読むときも取る

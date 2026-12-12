@@ -31,7 +31,7 @@ internal readonly record struct LanguageLearning(LanguageMemory? Memory, bool? C
 /// </summary>
 internal sealed class LanguageMemory
 {
-    private const int MaxEntries = 3000;
+    internal const int MaxEntries = 3000;
     private readonly string? _path;
     // 覚える・忘れるは中身を書き換えるので、読むときも _gate を取る (設定の一覧は入力と別のスレッドから読む: issue #2271)
     private Dictionary<string, Entry> _entries;

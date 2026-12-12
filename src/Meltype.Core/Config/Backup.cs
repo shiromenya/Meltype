@@ -35,21 +35,24 @@ public static class Backup
                !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileNameWithoutExtension(file), @"^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     }
 
-    private static IEnumerable<string> TargetFiles(string dataDirectory)
+    private static IEnumerable<string> TargetFiles(string dataDirectory, Func<string, bool>? include)
     {
         foreach (var name in RootFiles)
         {
-            if (File.Exists(Path.Combine(dataDirectory, name))) yield return name;
+            if ((include?.Invoke(name) ?? true) && File.Exists(Path.Combine(dataDirectory, name))) yield return name;
         }
         var dictionaries = Path.Combine(dataDirectory, "dictionaries");
-        if (Directory.Exists(dictionaries))
+        if (include is null && Directory.Exists(dictionaries))
         {
             foreach (var file in Directory.GetFiles(dictionaries, "*.txt")) yield return "dictionaries/" + Path.GetFileName(file);
         }
     }
 
-    /// <summary>バックアップを作る。戻り値はファイルの中身と、入れたファイルの数。</summary>
-    public static (byte[] Content, int Files) Create(string dataDirectory, string appVersion)
+    /// <summary>
+    /// バックアップを作る。戻り値はファイルの中身と、入れたファイルの数。
+    /// include を渡すと、その名前のファイルだけを入れる (同期フォルダーに置く学習データ・辞書だけの控え。dictionaries/ は入れない)。
+    /// </summary>
+    public static (byte[] Content, int Files) Create(string dataDirectory, string appVersion, Func<string, bool>? include = null)
     {
         using var stream = new MemoryStream();
         var count = 0;
@@ -61,7 +64,7 @@ public static class Backup
             writer.WriteString("app", appVersion);
             writer.WriteString("created", DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture));
             writer.WriteStartObject("files");
-            foreach (var name in TargetFiles(dataDirectory))
+            foreach (var name in TargetFiles(dataDirectory, include))
             {
                 writer.WriteString(name, Convert.ToBase64String(File.ReadAllBytes(Path.Combine(dataDirectory, name))));
                 count++;

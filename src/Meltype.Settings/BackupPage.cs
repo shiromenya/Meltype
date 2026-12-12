@@ -3,6 +3,7 @@
 
 using Avalonia.Controls;
 using Meltype.Config;
+using Meltype.Ime;
 
 namespace Meltype.SettingsApp;
 
@@ -47,8 +48,25 @@ internal static class BackupPage
                 Pages.Show(message, $"戻せませんでした: {ex.Message}", error: true);
             }
         });
-        return Pages.Layout("バックアップ", "設定・学習データ・ユーザー辞書・定型文を 1 つのファイルに書き出します。",
-            Pages.Row(create, restore),
+        var merge = SettingEditors.Button("バックアップを合体する…", async () =>
+        {
+            if (await Pages.OpenFile(owner, "Meltype のバックアップを合体する", Type, [Pattern]) is not { } content) return;
+            try
+            {
+                var backup = Backup.Read(content);
+                var changed = DataMerge.MergeBackup(backup, AppPaths.DataDirectory);
+                // 合体したファイルは、入力している Meltype が書き換えに気づいて読み直す
+                Pages.Show(message, changed.Count == 0
+                    ? "合体するものはありませんでした (今のデータにすでに入っています)。"
+                    : $"{changed.Count} 個のファイルに合体しました。今の学習・辞書は消えません。設定と dictionaries フォルダーは合体しません。");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                Pages.Show(message, $"合体できませんでした: {ex.Message}", error: true);
+            }
+        });
+        return Pages.Layout("バックアップ", "設定・学習データ・ユーザー辞書・定型文を 1 つのファイルに書き出します。別の PC のバックアップは、今の学習・辞書を消さずに合体できます。",
+            Pages.Row(create, restore, merge),
             message);
     }
 }

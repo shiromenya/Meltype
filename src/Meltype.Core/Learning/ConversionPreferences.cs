@@ -98,7 +98,7 @@ internal sealed class ContextRules
 /// </summary>
 internal sealed class ConversionHistory
 {
-    private const int MaxEntries = 5000;
+    internal const int MaxEntries = 5000;
     private readonly string? _path;
     private Dictionary<string, Entry> _entries;
     // 裏のスレッドからも消す (MeltypeRuntime.ForgetZenzaiHallucinations) ので、読むときも取る

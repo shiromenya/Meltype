@@ -39,7 +39,7 @@ internal sealed class FieldModes
         app is null ? null : $"{app}\t{className}";
 
     // 覚える入力欄の数の上限 (超えたら古いものから忘れる)
-    private const int MaxEntries = 300;
+    internal const int MaxEntries = 300;
 
     /// <summary>覚えたモード (日本語なら true)。覚えていなければ null。</summary>
     public bool? Get(string key) => _modes.TryGetValue(key, out var japanese) ? japanese : null;

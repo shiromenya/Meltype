@@ -31,6 +31,11 @@ public sealed class MeltypeRuntime : IDisposable
     // 入力していない間も、ほかのプロセス (設定アプリ・エディター) による config.json・学習データ・定型文の書き換えを読む
     // (config.json を読み直したら SettingsChanged を出す)
     private readonly ITimer _settingsCheck;
+    // 設定「同期フォルダー」があれば、裏のスレッドで定期的に、ほかの PC のファイルを合体し、この PC のファイルを書く
+    private readonly ITimer _folderSync;
+    private int _syncing;
+    private static readonly TimeSpan SyncStartDelay = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan SyncInterval = TimeSpan.FromMinutes(5);
     private readonly TimeProvider _time;
     // 設定「ファイルにログを書く」が ON の間だけ作る。設定の読み込み (SettingsFile の lock の中) と Dispose が _logGate の中で読み書きする。
     // Dispose の後に読み込みが終わっても作らない (_logClosed)
@@ -94,6 +99,36 @@ public sealed class MeltypeRuntime : IDisposable
             Learning.Refresh();
             Snippets.Refresh();
         }, null, SettingsFile.CheckInterval, SettingsFile.CheckInterval);
+        _folderSync = _time.CreateTimer(_ => SyncNow(), null, SyncStartDelay, SyncInterval);
+    }
+
+    /// <summary>
+    /// 設定「同期フォルダー」のフォルダーで、ほかの PC のファイルを合体し、この PC のファイルを書く (<see cref="SyncFolder"/>)。
+    /// 設定が空なら何もしない。同期の最中に呼んだら、その同期が終わるのを待たずに戻る。入力のスレッドからは呼ばない。
+    /// </summary>
+    internal void SyncNow()
+    {
+        var folder = Settings.Current.SyncFolder;
+        if (folder.Length == 0) return;
+        // 相対パスは、起動した場所で意味が変わるので使わない
+        if (!Path.IsPathRooted(folder))
+        {
+            Diagnostics.Log.Warn($"同期フォルダー ({folder}) は、フォルダーの場所を最初から (C:\\ や / から) 書いてください。");
+            return;
+        }
+        if (Interlocked.Exchange(ref _syncing, 1) == 1) return;
+        try
+        {
+            SyncFolder.Sync(DataDirectory, folder, ProjectInfo.CoreVersion);
+        }
+        catch (Exception ex) when (DataFile.IsFileError(ex) || ex is ArgumentException or NotSupportedException)
+        {
+            Diagnostics.Log.Warn($"同期フォルダー ({folder}) と同期できませんでした: {ex.Message}");
+        }
+        finally
+        {
+            Volatile.Write(ref _syncing, 0);
+        }
     }
 
     /// <summary>既定の保存場所 (<see cref="AppPaths.DataDirectory"/>) で作る。旧名 (AutoIME) の保存場所があれば、先に移す。</summary>
@@ -306,6 +341,7 @@ public sealed class MeltypeRuntime : IDisposable
     public void Dispose()
     {
         _settingsCheck.Dispose();
+        _folderSync.Dispose();
         _nowPlaying?.Dispose();
         _keyCountSave?.Dispose();
         _keyCounter?.Save();
