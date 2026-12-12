@@ -21,6 +21,10 @@ public final class CoreConfig: @unchecked Sendable {
     public static let maxKeyboardHeightScale: Double = 1.35
     public static let defaultKeyboardHeightScale: Double = 1.0
 
+    /// 毎打鍵で UserDefaults(suiteName:) を再生成しないよう共有インスタンスを保持する。
+    /// UserDefaults は Apple 公式にスレッドセーフだが Swift 6 では非 Sendable 扱いのため nonisolated(unsafe) とする。
+    private nonisolated(unsafe) static let sharedDefaults: UserDefaults = UserDefaults(suiteName: appGroupIdentifier) ?? .standard
+
     public let directoryURL: URL
     public var fileURL: URL { directoryURL.appendingPathComponent("config.json") }
     private let lock = NSLock()
@@ -51,13 +55,11 @@ public final class CoreConfig: @unchecked Sendable {
 
     public static var hapticsEnabled: Bool {
         get {
-            let defaults = UserDefaults(suiteName: appGroupIdentifier) ?? .standard
-            if defaults.object(forKey: hapticsDefaultsKey) == nil { return true }
-            return defaults.bool(forKey: hapticsDefaultsKey)
+            if sharedDefaults.object(forKey: hapticsDefaultsKey) == nil { return true }
+            return sharedDefaults.bool(forKey: hapticsDefaultsKey)
         }
         set {
-            let defaults = UserDefaults(suiteName: appGroupIdentifier) ?? .standard
-            defaults.set(newValue, forKey: hapticsDefaultsKey)
+            sharedDefaults.set(newValue, forKey: hapticsDefaultsKey)
         }
     }
 
@@ -68,15 +70,13 @@ public final class CoreConfig: @unchecked Sendable {
 
     public static var keyboardHeightScale: Double {
         get {
-            let defaults = UserDefaults(suiteName: appGroupIdentifier) ?? .standard
-            guard defaults.object(forKey: keyboardHeightScaleDefaultsKey) != nil else {
+            guard sharedDefaults.object(forKey: keyboardHeightScaleDefaultsKey) != nil else {
                 return defaultKeyboardHeightScale
             }
-            return clampKeyboardHeightScale(defaults.double(forKey: keyboardHeightScaleDefaultsKey))
+            return clampKeyboardHeightScale(sharedDefaults.double(forKey: keyboardHeightScaleDefaultsKey))
         }
         set {
-            let defaults = UserDefaults(suiteName: appGroupIdentifier) ?? .standard
-            defaults.set(clampKeyboardHeightScale(newValue), forKey: keyboardHeightScaleDefaultsKey)
+            sharedDefaults.set(clampKeyboardHeightScale(newValue), forKey: keyboardHeightScaleDefaultsKey)
         }
     }
 

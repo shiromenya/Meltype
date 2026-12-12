@@ -84,6 +84,9 @@ final class KeyboardPresentationModel: ObservableObject {
     private var fieldPolicy = FieldPolicy(traits: [], startsOnSymbols: false)
     private var lastShiftTapTime: TimeInterval = 0
     private var feedbackGenerator: UIImpactFeedbackGenerator?
+    private var cachedHapticsEnabled: Bool = true
+    private var cachedHasFullAccess: Bool = false
+    private var cachedReturnKeyLabel: String = ReturnKeyLabel.newline.rawValue
 
     private static let recentEmojiDefaultsKey = "ios.recentEmojis"
 
@@ -96,6 +99,8 @@ final class KeyboardPresentationModel: ObservableObject {
         candidateBar.selectedIndex = nil
 
         let hasFullAccess = controller.hasFullAccess
+        self.cachedHasFullAccess = hasFullAccess
+        self.cachedHapticsEnabled = CoreConfig.hapticsEnabled
         let dataDir = CoreConfig.resolveDataDirectory(hasFullAccess: hasFullAccess)
         try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
 
@@ -133,6 +138,12 @@ final class KeyboardPresentationModel: ObservableObject {
             return
         }
 
+        if entered {
+            cachedHasFullAccess = controller.hasFullAccess
+            cachedHapticsEnabled = CoreConfig.hapticsEnabled
+            adapter.invalidateContextCache()
+        }
+
         let nextGlobe = controller.needsInputModeSwitchKey
         if needsGlobeKey != nextGlobe {
             needsGlobeKey = nextGlobe
@@ -140,7 +151,8 @@ final class KeyboardPresentationModel: ObservableObject {
         let proxy = controller.textDocumentProxy
         let kind = Self.mapKeyboardType(proxy.keyboardType ?? .default)
         let mappedReturn = Self.mapReturnKeyType(proxy.returnKeyType ?? .default)
-        let nextEnterLabel = adapter.isComposing ? "確定" : mappedReturn.rawValue
+        cachedReturnKeyLabel = mappedReturn.rawValue
+        let nextEnterLabel = adapter.isComposing ? "確定" : cachedReturnKeyLabel
         if enterLabel != nextEnterLabel {
             enterLabel = nextEnterLabel
         }
@@ -382,11 +394,9 @@ final class KeyboardPresentationModel: ObservableObject {
                 }
                 originLetterLayout = desired
             }
-            if let proxy = hostController?.textDocumentProxy {
-                let nextEnter = adapter.isComposing ? "確定" : Self.mapReturnKeyType(proxy.returnKeyType ?? .default).rawValue
-                if enterLabel != nextEnter {
-                    enterLabel = nextEnter
-                }
+            let nextEnter = adapter.isComposing ? "確定" : cachedReturnKeyLabel
+            if enterLabel != nextEnter {
+                enterLabel = nextEnter
             }
             return consumed
         } catch {
@@ -404,7 +414,7 @@ final class KeyboardPresentationModel: ObservableObject {
     }
 
     private func triggerHapticIfEnabled() {
-        guard hostController?.hasFullAccess == true, CoreConfig.hapticsEnabled else { return }
+        guard cachedHasFullAccess, cachedHapticsEnabled else { return }
         let generator = feedbackGenerator ?? {
             let created = UIImpactFeedbackGenerator(style: .light)
             feedbackGenerator = created
@@ -658,7 +668,7 @@ struct KeyboardRootView: View {
                             onDelete: { model.performAction(.delete) }
                         )
                     } else {
-                        KeyGridView(
+                        FastKeyGridRepresentable(
                             spec: KeyLayouts.layout(
                                 for: model.currentLayout,
                                 needsGlobeKey: model.needsGlobeKey,
@@ -748,42 +758,73 @@ private struct CandidateBarView: View {
     }
 }
 
-private struct KeyWeightKey: LayoutValueKey {
-    static let defaultValue: Double = 1.0
-}
-
-/// GeometryReader を使わず 1 パスでキー幅・左右インデントを配分する軽量 Layout (iOS 16+)。
-private struct WeightedKeyRowLayout: Layout {
-    let spacing: CGFloat
-    let leadingIndentWeight: Double
-    let trailingIndentWeight: Double
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 48)
+/// 最新 iOS / iPadOS (Liquid Glass) に合わせた半透明ガラスカラーパレット (UIKit 用)。
+private enum KeyCapUIColors {
+    static let keyboardGlassTint = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(white: 0.08, alpha: 0.30)
+            : UIColor(white: 1.0, alpha: 0.24)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard !subviews.isEmpty else { return }
-        let keysWeight = subviews.reduce(0.0) { $0 + $1[KeyWeightKey.self] }
-        let totalWeight = keysWeight + leadingIndentWeight + trailingIndentWeight
-        let totalSpacing = spacing * CGFloat(max(0, subviews.count - 1))
-        let usableWidth = max(0, bounds.width - totalSpacing)
-        let indentWidth = totalWeight > 0 ? usableWidth * CGFloat(leadingIndentWeight / totalWeight) : 0
-        var x = bounds.minX + indentWidth
+    static let regularBackground = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(white: 1.0, alpha: 0.20)
+            : UIColor(white: 1.0, alpha: 0.88)
+    }
 
-        for subview in subviews {
-            let weight = subview[KeyWeightKey.self]
-            let w = totalWeight > 0 ? usableWidth * CGFloat(weight / totalWeight) : 0
-            subview.place(
-                at: CGPoint(x: x, y: bounds.minY),
-                proposal: ProposedViewSize(width: w, height: bounds.height)
-            )
-            x += w + spacing
-        }
+    static let pressedRegularBackground = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(white: 1.0, alpha: 0.38)
+            : UIColor(red: 0.68, green: 0.70, blue: 0.74, alpha: 0.92)
+    }
+
+    static let specialBackground = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(white: 1.0, alpha: 0.16)
+            : UIColor(white: 1.0, alpha: 0.84)
+    }
+
+    static let enterBackground = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(white: 1.0, alpha: 0.26)
+            : UIColor(red: 0.70, green: 0.72, blue: 0.76, alpha: 0.72)
+    }
+
+    static let secondaryLabel = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(white: 0.76, alpha: 1.0)
+            : UIColor(white: 0.54, alpha: 1.0)
+    }
+
+    static let keyBorder = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(white: 1.0, alpha: 0.15)
+            : UIColor(white: 1.0, alpha: 0.75)
+    }
+
+    static let keyShadow = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(white: 0.0, alpha: 0.30)
+            : UIColor(white: 0.0, alpha: 0.12)
     }
 }
 
-private struct KeyGridView: View {
+/// SwiftUI コンポーネント (背景・候補バー・絵文字パネル) 向けのカラーと定数。
+private enum KeyCapColors {
+    /// 素早いタップでも押下時のハイライトが視認できるよう、離した直後に維持する時間 (ms)。
+    static let pressHighlightHoldMs = 65
+    /// iPadOS 26 / iOS 26 準拠の柔らかくモダンな角丸半径。
+    static let padCornerRadius: CGFloat = 11
+    static let phoneCornerRadius: CGFloat = 8
+
+    static let keyboardGlassTint = Color(KeyCapUIColors.keyboardGlassTint)
+    static let regularBackground = Color(KeyCapUIColors.regularBackground)
+    static let specialBackground = Color(KeyCapUIColors.specialBackground)
+    static let keyShadow = Color(KeyCapUIColors.keyShadow)
+}
+
+/// UIKit ベースの高速マルチタッチキー盤面を SwiftUI へブリッジする View。
+private struct FastKeyGridRepresentable: UIViewRepresentable {
     let spec: KeyboardLayoutSpec
     let shiftMode: ShiftMode
     let onAction: (KeyAction) -> Void
@@ -791,165 +832,284 @@ private struct KeyGridView: View {
     let onSpaceSlide: (Int) -> Void
     let onSpaceVerticalSwipe: () -> Void
 
-    var body: some View {
-        let isPad = spec.isPadStyle
-        VStack(spacing: isPad ? 10 : 9) {
-            ForEach(Array(spec.rowSpecs.enumerated()), id: \.offset) { _, rowSpec in
-                WeightedKeyRowLayout(
-                    spacing: isPad ? 8 : 6,
-                    leadingIndentWeight: rowSpec.leadingIndentWeight,
-                    trailingIndentWeight: rowSpec.trailingIndentWeight
-                ) {
-                    ForEach(rowSpec.keys) { key in
-                        keyView(for: key, isPadStyle: isPad)
-                            .layoutValue(key: KeyWeightKey.self, value: key.widthWeight)
-                    }
-                }
-            }
-        }
+    func makeUIView(context: Context) -> FastKeyGridUIView {
+        let view = FastKeyGridUIView()
+        view.onAction = onAction
+        view.onSecondaryText = onSecondaryText
+        view.onSpaceSlide = onSpaceSlide
+        view.onSpaceVerticalSwipe = onSpaceVerticalSwipe
+        view.apply(spec: spec, shiftMode: shiftMode)
+        return view
     }
 
-    @ViewBuilder
-    private func keyView(for key: KeySpec, isPadStyle: Bool) -> some View {
-        switch key.action {
-        case .space:
-            SpaceKeyView(
-                key: key,
-                isPadStyle: isPadStyle,
-                onTap: { onAction(.space) },
-                onSlide: onSpaceSlide,
-                onVerticalSwipe: onSpaceVerticalSwipe
-            )
-        case .delete:
-            RepeatableDeleteKeyView(
-                key: key,
-                isPadStyle: isPadStyle,
-                onDelete: { onAction(.delete) }
-            )
-        default:
-            if isPadStyle, let secondary = key.secondaryLabel {
-                FlickablePadKeyView(
-                    key: key,
-                    secondaryLabel: secondary,
-                    shiftMode: shiftMode,
-                    onTap: { onAction(key.action) },
-                    onFlickDown: { onSecondaryText(secondary) }
-                )
-            } else {
-                StandardKeyView(
-                    key: key,
-                    shiftMode: shiftMode,
-                    isPadStyle: isPadStyle,
-                    onTap: { onAction(key.action) }
-                )
-            }
-        }
+    func updateUIView(_ uiView: FastKeyGridUIView, context: Context) {
+        uiView.onAction = onAction
+        uiView.onSecondaryText = onSecondaryText
+        uiView.onSpaceSlide = onSpaceSlide
+        uiView.onSpaceVerticalSwipe = onSpaceVerticalSwipe
+        uiView.apply(spec: spec, shiftMode: shiftMode)
     }
 }
 
-/// iPad 純正風のサブラベル表示＋下フリック入力対応キー。
-private struct FlickablePadKeyView: View {
-    let key: KeySpec
-    let secondaryLabel: String
-    let shiftMode: ShiftMode
-    let onTap: () -> Void
-    let onFlickDown: () -> Void
-
-    @State private var isHighlighted = false
-    @State private var isFlickingDown = false
-    @State private var releaseTask: Task<Void, Never>?
-
-    private static let flickThreshold: CGFloat = 18
-
-    private var mainLabel: String {
-        if key.label.count == 1, shiftMode.isUppercase {
-            return key.label.uppercased()
-        }
-        return key.label
+/// 1 キー分の描画を担う軽量 UIView。
+/// ぼかしなしシャドウ + 明示的 shadowPath + CATransaction 無効化により、低負荷かつ 0 フレーム遅延でハイライトする。
+private final class KeyCapUIView: UIView {
+    private enum ContentAlignment {
+        case center
+        case bottomLeading
+        case bottomTrailing
     }
 
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: KeyCapColors.padCornerRadius, style: .continuous)
-                .fill(isHighlighted ? KeyCapColors.pressedRegularBackground : KeyCapColors.regularBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: KeyCapColors.padCornerRadius, style: .continuous)
-                        .strokeBorder(KeyCapColors.keyBorder, lineWidth: 0.5)
-                )
-                .shadow(color: KeyCapColors.keyShadow, radius: 1.5, x: 0, y: 1)
+    private let mainLabelView = UILabel()
+    private let secondaryLabelView = UILabel()
+    private let iconView = UIImageView()
 
-            VStack(spacing: 0) {
-                Text(secondaryLabel)
-                    .font(.system(size: isFlickingDown ? 16 : 12, weight: isFlickingDown ? .medium : .regular))
-                    .foregroundStyle(isFlickingDown ? Color.primary : KeyCapColors.secondaryLabel)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                Text(mainLabel)
-                    .font(.system(size: 24, weight: .regular))
-                    .foregroundStyle(isFlickingDown ? Color.secondary.opacity(0.4) : Color.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-            }
-            .padding(.top, 6)
-            .padding(.bottom, 8)
+    private(set) var key: KeySpec
+    private var shiftMode: ShiftMode = .off
+    private var isPadStyle: Bool = false
+    private var isHighlighted: Bool = false
+    private var isFlickingDown: Bool = false
+
+    private var highlightGeneration: UInt64 = 0
+    private var releaseTimer: Timer?
+    private var lastShadowBounds: CGRect = .zero
+    private var lastShadowRadius: CGFloat = -1
+
+    init(key: KeySpec, shiftMode: ShiftMode, isPadStyle: Bool) {
+        self.key = key
+        self.shiftMode = shiftMode
+        self.isPadStyle = isPadStyle
+        super.init(frame: .zero)
+
+        isUserInteractionEnabled = false
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+
+        layer.cornerCurve = .continuous
+        layer.borderWidth = 0.5
+        layer.shadowRadius = 0
+        layer.shadowOffset = CGSize(width: 0, height: 1)
+        layer.shadowOpacity = 1
+
+        mainLabelView.numberOfLines = 1
+        mainLabelView.adjustsFontSizeToFitWidth = true
+        mainLabelView.minimumScaleFactor = 0.7
+        mainLabelView.baselineAdjustment = .alignCenters
+        addSubview(mainLabelView)
+
+        secondaryLabelView.numberOfLines = 1
+        secondaryLabelView.textAlignment = .center
+        addSubview(secondaryLabelView)
+
+        iconView.contentMode = .center
+        addSubview(iconView)
+
+        configure(key: key, shiftMode: shiftMode, isPadStyle: isPadStyle, force: true)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(key: KeySpec, shiftMode: ShiftMode, isPadStyle: Bool, force: Bool = false) {
+        let changed = force
+            || self.key.id != key.id
+            || self.key.label != key.label
+            || self.key.secondaryLabel != key.secondaryLabel
+            || self.key.action != key.action
+            || self.key.accessibilityLabel != key.accessibilityLabel
+            || self.shiftMode != shiftMode
+            || self.isPadStyle != isPadStyle
+        guard changed else { return }
+
+        self.key = key
+        self.shiftMode = shiftMode
+        self.isPadStyle = isPadStyle
+        accessibilityLabel = key.accessibilityLabel
+
+        let corner = isPadStyle ? KeyCapColors.padCornerRadius : KeyCapColors.phoneCornerRadius
+        if layer.cornerRadius != corner {
+            layer.cornerRadius = corner
+            lastShadowBounds = .zero
         }
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    releaseTask?.cancel()
-                    releaseTask = nil
-                    if !isHighlighted {
-                        isHighlighted = true
-                    }
-                    isFlickingDown = Self.isDownwardFlick(value.translation)
-                }
-                .onEnded { value in
-                    let didFlick = Self.isDownwardFlick(value.translation)
-                    let cancelled = !didFlick && (abs(value.translation.width) > 65 || value.translation.height < -50)
-                    isFlickingDown = false
-                    if didFlick {
-                        onFlickDown()
-                    } else if !cancelled {
-                        onTap()
-                    }
-                    releaseTask?.cancel()
-                    if cancelled {
-                        isHighlighted = false
-                        releaseTask = nil
-                    } else {
-                        releaseTask = Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(KeyCapColors.pressHighlightHoldMs))
-                            guard !Task.isCancelled else { return }
-                            isHighlighted = false
-                        }
+
+        updateContent()
+        updateAppearance()
+        setNeedsLayout()
+    }
+
+    func setHighlighted(_ highlighted: Bool, delayedRelease: Bool) {
+        releaseTimer?.invalidate()
+        releaseTimer = nil
+        highlightGeneration &+= 1
+
+        if highlighted {
+            guard !isHighlighted else { return }
+            isHighlighted = true
+            updateAppearance()
+        } else if delayedRelease && isHighlighted {
+            let gen = highlightGeneration
+            let timer = Timer(
+                timeInterval: Double(KeyCapColors.pressHighlightHoldMs) / 1000.0,
+                repeats: false
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.highlightGeneration == gen else { return }
+                    self.releaseTimer = nil
+                    if self.isHighlighted {
+                        self.isHighlighted = false
+                        self.updateAppearance()
                     }
                 }
-        )
-        .onDisappear {
-            releaseTask?.cancel()
-            releaseTask = nil
+            }
+            releaseTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        } else {
+            guard isHighlighted else { return }
             isHighlighted = false
-            isFlickingDown = false
+            updateAppearance()
         }
-        .accessibilityLabel(key.accessibilityLabel)
-        .accessibilityAddTraits(.isButton)
     }
 
-    private static func isDownwardFlick(_ translation: CGSize) -> Bool {
-        translation.height >= flickThreshold && translation.height > abs(translation.width) * 0.9
+    func setFlickingDown(_ flicking: Bool) {
+        guard isFlickingDown != flicking else { return }
+        isFlickingDown = flicking
+        updateContent()
+        setNeedsLayout()
     }
-}
 
-/// 通常キー / 機能キー用の即時ハイライト対応 View。
-private struct StandardKeyView: View {
-    let key: KeySpec
-    let shiftMode: ShiftMode
-    let isPadStyle: Bool
-    let onTap: () -> Void
+    func cancelHighlightImmediately() {
+        releaseTimer?.invalidate()
+        releaseTimer = nil
+        highlightGeneration &+= 1
+        let needsUpdate = isHighlighted || isFlickingDown
+        isHighlighted = false
+        isFlickingDown = false
+        if needsUpdate {
+            updateContent()
+            updateAppearance()
+            setNeedsLayout()
+        }
+    }
 
-    @State private var isHighlighted = false
-    @State private var releaseTask: Task<Void, Never>?
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil {
+            cancelHighlightImmediately()
+        }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            updateAppearance()
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let b = bounds
+        guard b.width > 0, b.height > 0 else { return }
+
+        let corner = layer.cornerRadius
+        if lastShadowBounds != b || lastShadowRadius != corner {
+            lastShadowBounds = b
+            lastShadowRadius = corner
+            layer.shadowPath = UIBezierPath(roundedRect: b, cornerRadius: corner).cgPath
+        }
+
+        if isFlickablePad {
+            let topPad = min(6, b.height * 0.10)
+            let bottomPad = min(8, b.height * 0.12)
+            let secHeight = min(isFlickingDown ? 20 : 16, b.height * 0.36)
+            let mainHeight = max(14, min(28, b.height - topPad - bottomPad - secHeight))
+            secondaryLabelView.frame = CGRect(x: 2, y: topPad, width: b.width - 4, height: secHeight)
+            mainLabelView.frame = CGRect(x: 2, y: b.height - bottomPad - mainHeight, width: b.width - 4, height: mainHeight)
+            return
+        }
+
+        let alignment = contentAlignment
+        if !iconView.isHidden {
+            switch alignment {
+            case .center:
+                iconView.frame = b
+            case .bottomLeading:
+                let size = iconView.sizeThatFits(b.size)
+                let x = min(14, max(4, b.width - size.width - 4))
+                let y = max(2, b.height - 11 - size.height)
+                iconView.frame = CGRect(x: x, y: y, width: size.width, height: size.height)
+            case .bottomTrailing:
+                let size = iconView.sizeThatFits(b.size)
+                let x = max(4, b.width - 14 - size.width)
+                let y = max(2, b.height - 11 - size.height)
+                iconView.frame = CGRect(x: x, y: y, width: size.width, height: size.height)
+            }
+        } else if !mainLabelView.isHidden {
+            switch alignment {
+            case .center:
+                mainLabelView.frame = b.insetBy(dx: 3, dy: 2)
+            case .bottomLeading:
+                let maxWidth = max(0, b.width - 18)
+                let size = mainLabelView.sizeThatFits(CGSize(width: maxWidth, height: b.height))
+                let w = min(size.width, maxWidth)
+                let h = min(size.height, b.height - 4)
+                let y = max(2, b.height - 10 - h)
+                mainLabelView.frame = CGRect(x: 14, y: y, width: w, height: h)
+            case .bottomTrailing:
+                let trailingPad: CGFloat = (isPadStyle && key.action == .space) ? 12 : 14
+                let bottomPad: CGFloat = (isPadStyle && key.action == .space) ? 7 : 10
+                let maxWidth = max(0, b.width - trailingPad - 4)
+                let size = mainLabelView.sizeThatFits(CGSize(width: maxWidth, height: b.height))
+                let w = min(size.width, maxWidth)
+                let h = min(size.height, b.height - 4)
+                let y = max(2, b.height - bottomPad - h)
+                mainLabelView.frame = CGRect(x: b.width - trailingPad - w, y: y, width: w, height: h)
+            }
+        }
+    }
+
+    private var isFlickablePad: Bool {
+        isPadStyle && key.secondaryLabel != nil && key.action != .space && key.action != .delete
+    }
+
+    private var isSpecial: Bool {
+        switch key.action {
+        case .romaji, .text:
+            return key.action == .text("\t")
+        case .space:
+            return false
+        default:
+            return true
+        }
+    }
+
+    private var isEnterKey: Bool {
+        key.action == .enter
+    }
+
+    private var isCommitAction: Bool {
+        isEnterKey && key.label == "確定"
+    }
+
+    private var isActiveShift: Bool {
+        key.action == .shift && shiftMode != .off
+    }
+
+    private var contentAlignment: ContentAlignment {
+        guard isPadStyle else { return .center }
+        if key.action == .space || key.action == .delete {
+            return .bottomTrailing
+        }
+        switch key.id {
+        case "tab", "lang", "shift", "back_l", "sym2", "sym1", "globe":
+            return .bottomLeading
+        case "enter", "dismiss":
+            return .bottomTrailing
+        default:
+            return .center
+        }
+    }
 
     private var displayLabel: String {
         switch key.action {
@@ -965,6 +1125,8 @@ private struct StandardKeyView: View {
 
     private var sfSymbolName: String? {
         switch key.action {
+        case .delete:
+            return "delete.left"
         case .text("\t"):
             return "arrow.right.to.line"
         case .shift:
@@ -994,376 +1156,485 @@ private struct StandardKeyView: View {
         }
     }
 
-    private var isSpecial: Bool {
-        switch key.action {
-        case .romaji, .text:
-            return key.action == .text("\t")
-        default:
-            return true
+    private func updateContent() {
+        if isFlickablePad, let secondary = key.secondaryLabel {
+            iconView.isHidden = true
+            secondaryLabelView.isHidden = false
+            mainLabelView.isHidden = false
+
+            secondaryLabelView.text = secondary
+            secondaryLabelView.font = .systemFont(
+                ofSize: isFlickingDown ? 16 : 12,
+                weight: isFlickingDown ? .medium : .regular
+            )
+            secondaryLabelView.textColor = isFlickingDown ? .label : KeyCapUIColors.secondaryLabel
+
+            mainLabelView.text = displayLabel
+            mainLabelView.font = .systemFont(ofSize: 24, weight: .regular)
+            mainLabelView.textAlignment = .center
+            mainLabelView.textColor = isFlickingDown
+                ? UIColor.secondaryLabel.withAlphaComponent(0.4)
+                : .label
+            return
+        }
+
+        secondaryLabelView.isHidden = true
+        let fg: UIColor = isCommitAction ? .white : .label
+
+        if let symbol = sfSymbolName {
+            iconView.isHidden = false
+            mainLabelView.isHidden = true
+            let pointSize: CGFloat = isPadStyle ? 20 : 17
+            let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
+            iconView.image = UIImage(systemName: symbol, withConfiguration: config)
+            iconView.tintColor = fg
+        } else {
+            iconView.isHidden = true
+            mainLabelView.isHidden = false
+            let text = displayLabel
+            mainLabelView.text = text
+            if key.action == .space {
+                if isPadStyle {
+                    mainLabelView.font = .systemFont(ofSize: 13, weight: .regular)
+                    mainLabelView.textColor = KeyCapUIColors.secondaryLabel
+                    mainLabelView.textAlignment = .right
+                } else {
+                    mainLabelView.font = .systemFont(ofSize: 15, weight: .regular)
+                    mainLabelView.textColor = fg
+                    mainLabelView.textAlignment = .center
+                }
+            } else {
+                let fontSize: CGFloat = isPadStyle
+                    ? (text.count > 2 ? 16 : 22)
+                    : (text.count > 2 ? 14 : 20)
+                mainLabelView.font = .systemFont(ofSize: fontSize, weight: .regular)
+                mainLabelView.textColor = fg
+                switch contentAlignment {
+                case .center:
+                    mainLabelView.textAlignment = .center
+                case .bottomLeading:
+                    mainLabelView.textAlignment = .left
+                case .bottomTrailing:
+                    mainLabelView.textAlignment = .right
+                }
+            }
         }
     }
 
-    private var isEnterKey: Bool {
-        key.action == .enter
-    }
-
-    private var isCommitAction: Bool {
-        isEnterKey && key.label == "確定"
-    }
-
-    private var isActive: Bool {
-        key.action == .shift && shiftMode != .off
-    }
-
-    private var contentAlignment: Alignment {
-        guard isPadStyle else { return .center }
-        switch key.id {
-        case "tab", "lang", "shift", "back_l", "sym2", "sym1", "globe":
-            return .bottomLeading
-        case "enter", "dismiss":
-            return .bottomTrailing
-        default:
-            return .center
-        }
-    }
-
-    private var fillColor: Color {
+    private func updateAppearance() {
+        let fill: UIColor
         if isCommitAction {
-            return isHighlighted ? Color.accentColor.opacity(0.65) : Color.accentColor.opacity(0.88)
+            fill = UIColor.tintColor.withAlphaComponent(isHighlighted ? 0.65 : 0.88)
+        } else if isActiveShift || isHighlighted {
+            fill = KeyCapUIColors.pressedRegularBackground
+        } else if isEnterKey {
+            fill = KeyCapUIColors.enterBackground
+        } else {
+            fill = isSpecial ? KeyCapUIColors.specialBackground : KeyCapUIColors.regularBackground
         }
-        if isActive {
-            return KeyCapColors.pressedRegularBackground
-        }
-        if isHighlighted {
-            return KeyCapColors.pressedRegularBackground
-        }
-        if isEnterKey {
-            return KeyCapColors.enterBackground
-        }
-        return isSpecial ? KeyCapColors.specialBackground : KeyCapColors.regularBackground
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        backgroundColor = fill
+        layer.borderColor = KeyCapUIColors.keyBorder.resolvedColor(with: traitCollection).cgColor
+        layer.shadowColor = KeyCapUIColors.keyShadow.resolvedColor(with: traitCollection).cgColor
+        CATransaction.commit()
+    }
+}
+
+/// マルチタッチ同時打鍵・即時ハイライト・Space ジェスチャ・Delete リピートを 1 つの UIView で直接処理する高速キー盤面。
+private final class FastKeyGridUIView: UIView {
+    private struct LayoutStructureSignature: Equatable {
+        let isPadStyle: Bool
+        let rowKeyIds: [[String]]
+        let leadingIndents: [Double]
+        let trailingIndents: [Double]
     }
 
-    private var foregroundColor: Color {
-        isCommitAction ? .white : .primary
+    private struct RowLayoutEntry {
+        let leadingIndentWeight: Double
+        let trailingIndentWeight: Double
+        let weights: [Double]
+        let keyIndices: [Int]
     }
 
-    var body: some View {
-        ZStack(alignment: contentAlignment) {
-            RoundedRectangle(cornerRadius: isPadStyle ? KeyCapColors.padCornerRadius : KeyCapColors.phoneCornerRadius, style: .continuous)
-                .fill(fillColor)
-                .overlay(
-                    RoundedRectangle(cornerRadius: isPadStyle ? KeyCapColors.padCornerRadius : KeyCapColors.phoneCornerRadius, style: .continuous)
-                        .strokeBorder(KeyCapColors.keyBorder, lineWidth: 0.5)
-                )
-                .shadow(color: KeyCapColors.keyShadow, radius: 1.5, x: 0, y: 1)
+    @MainActor
+    private final class ActiveTouch {
+        let keyIndex: Int
+        let startPoint: CGPoint
+        var isFlickingDown: Bool = false
+        var isEnded: Bool = false
+        var spaceTracker: SpaceGestureTracker?
+        var spaceLongPressTimer: Timer?
+        var deleteDelayTimer: Timer?
+        var deleteRepeatTimer: Timer?
 
-            if let symbol = sfSymbolName {
-                Image(systemName: symbol)
-                    .font(.system(size: isPadStyle ? 20 : 17, weight: .regular))
-                    .foregroundStyle(foregroundColor)
-                    .padding(.horizontal, contentAlignment == .center ? 0 : 14)
-                    .padding(.bottom, contentAlignment == .center ? 0 : 11)
-            } else {
-                Text(displayLabel)
-                    .font(.system(
-                        size: isPadStyle
-                            ? (displayLabel.count > 2 ? 16 : 22)
-                            : (displayLabel.count > 2 ? 14 : 20),
-                        weight: .regular
-                    ))
-                    .foregroundStyle(foregroundColor)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .padding(.horizontal, contentAlignment == .center ? 0 : 14)
-                    .padding(.bottom, contentAlignment == .center ? 0 : 10)
-            }
+        init(keyIndex: Int, startPoint: CGPoint) {
+            self.keyIndex = keyIndex
+            self.startPoint = startPoint
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in
-                    releaseTask?.cancel()
-                    releaseTask = nil
-                    if !isHighlighted {
-                        isHighlighted = true
-                    }
-                }
-                .onEnded { value in
-                    let cancelled = abs(value.translation.width) > 65 || abs(value.translation.height) > 65
-                    if !cancelled {
-                        onTap()
-                    }
-                    releaseTask?.cancel()
-                    if cancelled {
-                        isHighlighted = false
-                        releaseTask = nil
-                    } else {
-                        releaseTask = Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(KeyCapColors.pressHighlightHoldMs))
-                            guard !Task.isCancelled else { return }
-                            isHighlighted = false
-                        }
-                    }
-                }
+
+        func invalidateTimers() {
+            spaceLongPressTimer?.invalidate()
+            spaceLongPressTimer = nil
+            deleteDelayTimer?.invalidate()
+            deleteDelayTimer = nil
+            deleteRepeatTimer?.invalidate()
+            deleteRepeatTimer = nil
+        }
+    }
+
+    var onAction: ((KeyAction) -> Void)?
+    var onSecondaryText: ((String) -> Void)?
+    var onSpaceSlide: ((Int) -> Void)?
+    var onSpaceVerticalSwipe: (() -> Void)?
+
+    private var isPadStyle: Bool = false
+    private var structureSignature: LayoutStructureSignature?
+    private var rowEntries: [RowLayoutEntry] = []
+    private var keyViews: [KeyCapUIView] = []
+    private var activeTouches: [ObjectIdentifier: ActiveTouch] = [:]
+
+    private static let flickThreshold: CGFloat = 18
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isMultipleTouchEnabled = true
+        isExclusiveTouch = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func apply(spec: KeyboardLayoutSpec, shiftMode: ShiftMode) {
+        let sig = LayoutStructureSignature(
+            isPadStyle: spec.isPadStyle,
+            rowKeyIds: spec.rowSpecs.map { $0.keys.map(\.id) },
+            leadingIndents: spec.rowSpecs.map(\.leadingIndentWeight),
+            trailingIndents: spec.rowSpecs.map(\.trailingIndentWeight)
         )
-        .onDisappear {
-            releaseTask?.cancel()
-            releaseTask = nil
-            isHighlighted = false
-        }
-        .accessibilityLabel(key.accessibilityLabel)
-        .accessibilityAddTraits(.isButton)
-    }
-}
 
-/// 最新 iOS / iPadOS (Liquid Glass) に合わせた半透明ガラスカラーパレット。
-private enum KeyCapColors {
-    /// 素早いタップでも押下時の灰色が視認できるよう、離した直後に維持する時間 (ms)。
-    static let pressHighlightHoldMs = 75
-    /// iPadOS 26 / iOS 26 準拠の柔らかくモダンな角丸半径。
-    static let padCornerRadius: CGFloat = 11
-    static let phoneCornerRadius: CGFloat = 8
-
-    static let keyboardGlassTint = Color(UIColor { trait in
-        trait.userInterfaceStyle == .dark
-            ? UIColor(white: 0.08, alpha: 0.30)
-            : UIColor(white: 1.0, alpha: 0.24)
-    })
-
-    static let regularBackground = Color(UIColor { trait in
-        trait.userInterfaceStyle == .dark
-            ? UIColor(white: 1.0, alpha: 0.20)
-            : UIColor(white: 1.0, alpha: 0.88)
-    })
-
-    static let pressedRegularBackground = Color(UIColor { trait in
-        trait.userInterfaceStyle == .dark
-            ? UIColor(white: 1.0, alpha: 0.38)
-            : UIColor(red: 0.68, green: 0.70, blue: 0.74, alpha: 0.92)
-    })
-
-    static let specialBackground = Color(UIColor { trait in
-        trait.userInterfaceStyle == .dark
-            ? UIColor(white: 1.0, alpha: 0.16)
-            : UIColor(white: 1.0, alpha: 0.84)
-    })
-
-    static let enterBackground = Color(UIColor { trait in
-        trait.userInterfaceStyle == .dark
-            ? UIColor(white: 1.0, alpha: 0.26)
-            : UIColor(red: 0.70, green: 0.72, blue: 0.76, alpha: 0.72)
-    })
-
-    static let secondaryLabel = Color(UIColor { trait in
-        trait.userInterfaceStyle == .dark
-            ? UIColor(white: 0.76, alpha: 1.0)
-            : UIColor(white: 0.54, alpha: 1.0)
-    })
-
-    static let keyBorder = Color(UIColor { trait in
-        trait.userInterfaceStyle == .dark
-            ? UIColor(white: 1.0, alpha: 0.15)
-            : UIColor(white: 1.0, alpha: 0.75)
-    })
-
-    static let keyShadow = Color(UIColor { trait in
-        trait.userInterfaceStyle == .dark
-            ? UIColor(white: 0.0, alpha: 0.30)
-            : UIColor(white: 0.0, alpha: 0.09)
-    })
-}
-
-private struct SpaceKeyView: View {
-    let key: KeySpec
-    let isPadStyle: Bool
-    let onTap: () -> Void
-    let onSlide: (Int) -> Void
-    let onVerticalSwipe: () -> Void
-
-    @State private var tracker = SpaceGestureTracker()
-    @State private var longPressTask: Task<Void, Never>?
-    @State private var releaseTask: Task<Void, Never>?
-    @State private var isTouching = false
-    @State private var isHighlighted = false
-
-    var body: some View {
-        KeyCapSurface(label: key.label, symbolName: nil, isSpecial: false, highlighted: isHighlighted, isPadStyle: isPadStyle, isSpaceKey: true)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        releaseTask?.cancel()
-                        releaseTask = nil
-                        if !isHighlighted {
-                            isHighlighted = true
-                        }
-                        if !isTouching {
-                            isTouching = true
-                            let nowMs = Int64(ProcessInfo.processInfo.systemUptime * 1000)
-                            tracker.begin(
-                                x: value.startLocation.x,
-                                y: value.startLocation.y,
-                                timeMs: nowMs
-                            )
-                            longPressTask?.cancel()
-                            longPressTask = Task { @MainActor in
-                                try? await Task.sleep(for: .milliseconds(SpaceGestureTracker.longPressMs))
-                                guard !Task.isCancelled else { return }
-                                let t = Int64(ProcessInfo.processInfo.systemUptime * 1000)
-                                _ = tracker.activateLongPress(timeMs: t)
-                            }
-                        } else {
-                            let steps = tracker.move(x: value.location.x, y: value.location.y)
-                            if steps != 0 {
-                                onSlide(steps)
-                            }
-                        }
+        if sig == structureSignature {
+            // 構造が同一 (Shift 切替や Enter の「改行」↔「確定」など) なら
+            // 既存 KeyCapUIView を in-place 更新し、進行中のマルチタッチを一切途切れさせない。
+            var flatIndex = 0
+            for rowSpec in spec.rowSpecs {
+                for key in rowSpec.keys {
+                    if flatIndex < keyViews.count {
+                        keyViews[flatIndex].configure(
+                            key: key,
+                            shiftMode: shiftMode,
+                            isPadStyle: spec.isPadStyle
+                        )
                     }
-                    .onEnded { _ in
-                        isTouching = false
-                        longPressTask?.cancel()
-                        longPressTask = nil
-                        switch tracker.end() {
-                        case .normalTap:
-                            onTap()
-                        case .verticalLanguageSwipe:
-                            onVerticalSwipe()
-                        case .consumedHorizontalSlide:
-                            break
-                        }
-                        releaseTask?.cancel()
-                        releaseTask = Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(KeyCapColors.pressHighlightHoldMs))
-                            guard !Task.isCancelled else { return }
-                            isHighlighted = false
-                        }
-                    }
-            )
-            .onDisappear {
-                isTouching = false
-                isHighlighted = false
-                longPressTask?.cancel()
-                longPressTask = nil
-                releaseTask?.cancel()
-                releaseTask = nil
-                tracker.cancel()
+                    flatIndex += 1
+                }
             }
-            .accessibilityLabel(key.accessibilityLabel)
-            .accessibilityAddTraits(.isButton)
-    }
-}
+            return
+        }
 
-private struct RepeatableDeleteKeyView: View {
-    let key: KeySpec
-    let isPadStyle: Bool
-    let onDelete: () -> Void
+        // レイアウト構造が変わった場合のみ再構築
+        cancelAllTouches()
+        for view in keyViews {
+            view.removeFromSuperview()
+        }
+        keyViews.removeAll(keepingCapacity: true)
+        rowEntries.removeAll(keepingCapacity: true)
 
-    @State private var repeatTask: Task<Void, Never>?
-    @State private var releaseTask: Task<Void, Never>?
-    @State private var isTouching = false
-    @State private var isHighlighted = false
+        self.isPadStyle = spec.isPadStyle
+        self.structureSignature = sig
 
-    var body: some View {
-        KeyCapSurface(label: key.label, symbolName: "delete.left", isSpecial: true, highlighted: isHighlighted, isPadStyle: isPadStyle)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        releaseTask?.cancel()
-                        releaseTask = nil
-                        if !isHighlighted {
-                            isHighlighted = true
-                        }
-                        guard !isTouching else { return }
-                        isTouching = true
-                        onDelete()
-                        repeatTask?.cancel()
-                        repeatTask = Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(400))
-                            while !Task.isCancelled && isTouching {
-                                onDelete()
-                                try? await Task.sleep(for: .milliseconds(75))
-                            }
-                        }
-                    }
-                    .onEnded { _ in
-                        isTouching = false
-                        repeatTask?.cancel()
-                        repeatTask = nil
-                        releaseTask?.cancel()
-                        releaseTask = Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(KeyCapColors.pressHighlightHoldMs))
-                            guard !Task.isCancelled else { return }
-                            isHighlighted = false
-                        }
-                    }
-            )
-            .onDisappear {
-                isTouching = false
-                isHighlighted = false
-                repeatTask?.cancel()
-                repeatTask = nil
-                releaseTask?.cancel()
-                releaseTask = nil
+        for rowSpec in spec.rowSpecs {
+            var indices: [Int] = []
+            var weights: [Double] = []
+            indices.reserveCapacity(rowSpec.keys.count)
+            weights.reserveCapacity(rowSpec.keys.count)
+            for key in rowSpec.keys {
+                let cap = KeyCapUIView(key: key, shiftMode: shiftMode, isPadStyle: spec.isPadStyle)
+                addSubview(cap)
+                indices.append(keyViews.count)
+                weights.append(key.widthWeight)
+                keyViews.append(cap)
             }
-            .accessibilityLabel(key.accessibilityLabel)
-            .accessibilityAddTraits(.isButton)
-    }
-}
-
-private struct KeyCapSurface: View {
-    let label: String
-    let symbolName: String?
-    let isSpecial: Bool
-    let highlighted: Bool
-    let isPadStyle: Bool
-    var isSpaceKey: Bool = false
-
-    private var fillColor: Color {
-        if highlighted {
-            return KeyCapColors.pressedRegularBackground
+            rowEntries.append(RowLayoutEntry(
+                leadingIndentWeight: rowSpec.leadingIndentWeight,
+                trailingIndentWeight: rowSpec.trailingIndentWeight,
+                weights: weights,
+                keyIndices: indices
+            ))
         }
-        return isSpecial ? KeyCapColors.specialBackground : KeyCapColors.regularBackground
+        setNeedsLayout()
     }
 
-    private var contentAlignment: Alignment {
-        if isPadStyle && isSpaceKey {
-            return .bottomTrailing
-        }
-        if isPadStyle && symbolName == "delete.left" {
-            return .bottomTrailing
-        }
-        return .center
-    }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let b = bounds
+        guard b.width > 0, b.height > 0, !rowEntries.isEmpty else { return }
 
-    var body: some View {
-        ZStack(alignment: contentAlignment) {
-            RoundedRectangle(cornerRadius: isPadStyle ? KeyCapColors.padCornerRadius : KeyCapColors.phoneCornerRadius, style: .continuous)
-                .fill(fillColor)
-                .overlay(
-                    RoundedRectangle(cornerRadius: isPadStyle ? KeyCapColors.padCornerRadius : KeyCapColors.phoneCornerRadius, style: .continuous)
-                        .strokeBorder(KeyCapColors.keyBorder, lineWidth: 0.5)
-                )
-                .shadow(color: KeyCapColors.keyShadow, radius: 1.5, x: 0, y: 1)
-            if let symbolName {
-                Image(systemName: symbolName)
-                    .font(.system(size: isPadStyle ? 20 : 17, weight: .regular))
-                    .foregroundStyle(.primary)
-                    .padding(.trailing, contentAlignment == .bottomTrailing ? 14 : 0)
-                    .padding(.bottom, contentAlignment == .bottomTrailing ? 11 : 0)
-            } else if isPadStyle && isSpaceKey {
-                Text(label)
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(KeyCapColors.secondaryLabel)
-                    .padding(.trailing, 12)
-                    .padding(.bottom, 7)
-            } else {
-                Text(label)
-                    .font(.system(size: isPadStyle ? 16 : 15, weight: .regular))
-                    .foregroundStyle(.primary)
+        let rowSpacing: CGFloat = isPadStyle ? 10 : 9
+        let keySpacing: CGFloat = isPadStyle ? 8 : 6
+        let rowCount = rowEntries.count
+        let totalRowSpacing = rowSpacing * CGFloat(max(0, rowCount - 1))
+        let rowHeight = max(0, (b.height - totalRowSpacing) / CGFloat(rowCount))
+
+        for (rowIdx, row) in rowEntries.enumerated() {
+            guard !row.keyIndices.isEmpty else { continue }
+            let y = CGFloat(rowIdx) * (rowHeight + rowSpacing)
+            let keysWeight = row.weights.reduce(0.0, +)
+            let totalWeight = keysWeight + row.leadingIndentWeight + row.trailingIndentWeight
+            let totalKeySpacing = keySpacing * CGFloat(max(0, row.keyIndices.count - 1))
+            let usableWidth = max(0, b.width - totalKeySpacing)
+            let indentWidth = totalWeight > 0 ? usableWidth * CGFloat(row.leadingIndentWeight / totalWeight) : 0
+            var x = indentWidth
+
+            for (pos, keyIdx) in row.keyIndices.enumerated() {
+                let weight = row.weights[pos]
+                let w = totalWeight > 0 ? usableWidth * CGFloat(weight / totalWeight) : 0
+                keyViews[keyIdx].frame = CGRect(x: x, y: y, width: w, height: rowHeight)
+                x += w + keySpacing
             }
         }
+    }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil {
+            cancelAllTouches()
+        }
+    }
+
+    // MARK: - Multi-Touch Handling
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches {
+            let pt = touch.location(in: self)
+            guard let idx = keyIndex(at: pt) else { continue }
+            let id = ObjectIdentifier(touch)
+            let active = ActiveTouch(keyIndex: idx, startPoint: pt)
+            activeTouches[id] = active
+
+            let cap = keyViews[idx]
+            cap.setHighlighted(true, delayedRelease: false)
+
+            switch cap.key.action {
+            case .delete:
+                onAction?(.delete)
+                scheduleDeleteRepeat(for: active)
+            case .space:
+                var tracker = SpaceGestureTracker()
+                let nowMs = Int64(ProcessInfo.processInfo.systemUptime * 1000)
+                tracker.begin(x: Double(pt.x), y: Double(pt.y), timeMs: nowMs)
+                active.spaceTracker = tracker
+                let timer = Timer(
+                    timeInterval: Double(SpaceGestureTracker.longPressMs) / 1000.0,
+                    repeats: false
+                ) { [weak active] _ in
+                    MainActor.assumeIsolated {
+                        guard let active, !active.isEnded else { return }
+                        let t = Int64(ProcessInfo.processInfo.systemUptime * 1000)
+                        _ = active.spaceTracker?.activateLongPress(timeMs: t)
+                    }
+                }
+                active.spaceLongPressTimer = timer
+                RunLoop.main.add(timer, forMode: .common)
+            default:
+                break
+            }
+        }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches {
+            let id = ObjectIdentifier(touch)
+            guard let active = activeTouches[id],
+                  active.keyIndex < keyViews.count else { continue }
+            let pt = touch.location(in: self)
+            let cap = keyViews[active.keyIndex]
+
+            switch cap.key.action {
+            case .space:
+                if let steps = active.spaceTracker?.move(x: Double(pt.x), y: Double(pt.y)), steps != 0 {
+                    onSpaceSlide?(steps)
+                }
+            case .delete:
+                break
+            default:
+                if isPadStyle && cap.key.secondaryLabel != nil {
+                    let dx = pt.x - active.startPoint.x
+                    let dy = pt.y - active.startPoint.y
+                    let flick = Self.isDownwardFlick(dx: dx, dy: dy)
+                    if active.isFlickingDown != flick {
+                        active.isFlickingDown = flick
+                        cap.setFlickingDown(flick)
+                    }
+                }
+            }
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        // コールバック内でレイアウト再構築 (cancelAllTouches) が走っても安全なよう、
+        // 先に対象タッチの状態を回収・終了してからコールバックを実行する。
+        enum PendingCallback {
+            case action(KeyAction)
+            case secondary(String)
+            case spaceVerticalSwipe
+        }
+        var callbacks: [PendingCallback] = []
+
+        for touch in touches {
+            let id = ObjectIdentifier(touch)
+            guard let active = activeTouches.removeValue(forKey: id) else { continue }
+            active.isEnded = true
+            active.invalidateTimers()
+
+            guard active.keyIndex < keyViews.count else { continue }
+            let cap = keyViews[active.keyIndex]
+            let key = cap.key
+            let pt = touch.location(in: self)
+            let hasOtherTouchOnSameKey = activeTouches.values.contains { $0.keyIndex == active.keyIndex }
+
+            switch key.action {
+            case .delete:
+                if !hasOtherTouchOnSameKey {
+                    cap.setHighlighted(false, delayedRelease: true)
+                }
+            case .space:
+                let outcome = active.spaceTracker?.end() ?? .normalTap
+                if !hasOtherTouchOnSameKey {
+                    cap.setHighlighted(false, delayedRelease: true)
+                }
+                switch outcome {
+                case .normalTap:
+                    callbacks.append(.action(.space))
+                case .verticalLanguageSwipe:
+                    callbacks.append(.spaceVerticalSwipe)
+                case .consumedHorizontalSlide:
+                    break
+                }
+            default:
+                let dx = pt.x - active.startPoint.x
+                let dy = pt.y - active.startPoint.y
+                if isPadStyle, let secondary = key.secondaryLabel {
+                    let didFlick = Self.isDownwardFlick(dx: dx, dy: dy)
+                    let cancelled = !didFlick && (abs(dx) > 65 || dy < -50)
+                    cap.setFlickingDown(false)
+                    if !hasOtherTouchOnSameKey {
+                        cap.setHighlighted(false, delayedRelease: !cancelled)
+                    }
+                    if didFlick {
+                        callbacks.append(.secondary(secondary))
+                    } else if !cancelled {
+                        callbacks.append(.action(key.action))
+                    }
+                } else {
+                    let cancelled = abs(dx) > 65 || abs(dy) > 65
+                    if !hasOtherTouchOnSameKey {
+                        cap.setHighlighted(false, delayedRelease: !cancelled)
+                    }
+                    if !cancelled {
+                        callbacks.append(.action(key.action))
+                    }
+                }
+            }
+        }
+
+        for callback in callbacks {
+            switch callback {
+            case .action(let action):
+                onAction?(action)
+            case .secondary(let text):
+                onSecondaryText?(text)
+            case .spaceVerticalSwipe:
+                onSpaceVerticalSwipe?()
+            }
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches {
+            let id = ObjectIdentifier(touch)
+            guard let active = activeTouches.removeValue(forKey: id) else { continue }
+            active.isEnded = true
+            active.invalidateTimers()
+            active.spaceTracker?.cancel()
+
+            guard active.keyIndex < keyViews.count else { continue }
+            let cap = keyViews[active.keyIndex]
+            let hasOtherTouchOnSameKey = activeTouches.values.contains { $0.keyIndex == active.keyIndex }
+            if !hasOtherTouchOnSameKey {
+                cap.setFlickingDown(false)
+                cap.setHighlighted(false, delayedRelease: false)
+            }
+        }
+    }
+
+    private func scheduleDeleteRepeat(for active: ActiveTouch) {
+        let delayTimer = Timer(timeInterval: 0.40, repeats: false) { [weak self, weak active] _ in
+            MainActor.assumeIsolated {
+                guard let self, let active, !active.isEnded else { return }
+                active.deleteDelayTimer = nil
+                self.onAction?(.delete)
+                let repeatTimer = Timer(timeInterval: 0.075, repeats: true) { [weak self, weak active] timer in
+                    let shouldStop = MainActor.assumeIsolated { () -> Bool in
+                        guard let self, let active, !active.isEnded else {
+                            return true
+                        }
+                        self.onAction?(.delete)
+                        return false
+                    }
+                    if shouldStop {
+                        timer.invalidate()
+                    }
+                }
+                active.deleteRepeatTimer = repeatTimer
+                RunLoop.main.add(repeatTimer, forMode: .common)
+            }
+        }
+        active.deleteDelayTimer = delayTimer
+        RunLoop.main.add(delayTimer, forMode: .common)
+    }
+
+    private func cancelAllTouches() {
+        for active in activeTouches.values {
+            active.isEnded = true
+            active.invalidateTimers()
+            active.spaceTracker?.cancel()
+        }
+        activeTouches.removeAll()
+        for cap in keyViews {
+            cap.cancelHighlightImmediately()
+        }
+    }
+
+    private func keyIndex(at point: CGPoint) -> Int? {
+        for i in 0..<keyViews.count {
+            if keyViews[i].frame.contains(point) {
+                return i
+            }
+        }
+        // キー間のわずかな隙間 (6〜8pt) に指が落ちた場合は最寄りのキーへフォールバックする
+        var bestIdx: Int?
+        var bestDistSq: CGFloat = .greatestFiniteMagnitude
+        for i in 0..<keyViews.count {
+            let frame = keyViews[i].frame
+            guard frame.insetBy(dx: -8, dy: -8).contains(point) else { continue }
+            let dx = point.x - frame.midX
+            let dy = point.y - frame.midY
+            let distSq = dx * dx + dy * dy
+            if distSq < bestDistSq {
+                bestDistSq = distSq
+                bestIdx = i
+            }
+        }
+        return bestIdx
+    }
+
+    private static func isDownwardFlick(dx: CGFloat, dy: CGFloat) -> Bool {
+        dy >= flickThreshold && dy > abs(dx) * 0.9
     }
 }
 

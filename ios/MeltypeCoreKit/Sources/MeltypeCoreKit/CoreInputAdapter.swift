@@ -60,6 +60,11 @@ public final class CoreInputAdapter {
     /// 自分の編集直後に非同期で飛んでくる textDidChange を見分けるための期待スナップショット。
     private var expectedSnapshots: [ProxySnapshot] = []
 
+    /// 変換中 (isComposing) に変わらない前後文脈を保持し、毎打鍵の XPC (documentContextBeforeInput 等) 往復を避ける。
+    private var cachedBefore: String?
+    private var cachedAfter: String?
+    private var hasCachedContext: Bool = false
+
     public init() {}
 
     public func clear() {
@@ -68,12 +73,37 @@ public final class CoreInputAdapter {
         candidates = []
         selectedCandidateIndex = nil
         expectedSnapshots.removeAll()
+        invalidateContextCache()
+    }
+
+    /// フォーカス変更や外部からのカーソル移動時に前後文脈キャッシュを破棄する。
+    public func invalidateContextCache() {
+        cachedBefore = nil
+        cachedAfter = nil
+        hasCachedContext = false
     }
 
     /// 自分の編集（直接 insertText / deleteBackward 等を含む）直後の状態を記録する。
     public func recordOwnEdit(from proxy: TextDocumentProxyControlling?) {
         guard let proxy else { return }
-        let snap = Self.captureSnapshot(from: proxy)
+        invalidateContextCache()
+        appendExpectedSnapshot(Self.captureSnapshot(from: proxy))
+    }
+
+    private func recordOwnComposingEditLocally() {
+        let combinedBefore: String?
+        if let base = cachedBefore {
+            combinedBefore = String((base + shownComposing).suffix(Self.snapshotBeforeLength))
+        } else if !shownComposing.isEmpty {
+            combinedBefore = String(shownComposing.suffix(Self.snapshotBeforeLength))
+        } else {
+            combinedBefore = nil
+        }
+        let afterPrefix = cachedAfter.map { String($0.prefix(Self.snapshotAfterLength)) }
+        appendExpectedSnapshot(ProxySnapshot(beforeSuffix: combinedBefore, afterPrefix: afterPrefix))
+    }
+
+    private func appendExpectedSnapshot(_ snap: ProxySnapshot) {
         if expectedSnapshots.last != snap {
             expectedSnapshots.append(snap)
             if expectedSnapshots.count > 8 {
@@ -83,7 +113,7 @@ public final class CoreInputAdapter {
     }
 
     /// textDidChange が自分の編集による非同期通知であれば true を返す (CaretMoved を送らない)。
-    /// ユーザーやアプリによる外部のカーソル移動であれば false を返し、期待キューをクリアする。
+    /// ユーザーやアプリによる外部のカーソル移動であれば false を返し、期待キューと文脈キャッシュをクリアする。
     public func consumeOwnTextChange(from proxy: TextDocumentProxyControlling?) -> Bool {
         guard let proxy else { return false }
         let current = Self.captureSnapshot(from: proxy)
@@ -98,6 +128,7 @@ public final class CoreInputAdapter {
             return true
         }
         expectedSnapshots.removeAll()
+        invalidateContextCache()
         return false
     }
 
@@ -127,6 +158,18 @@ public final class CoreInputAdapter {
             )
         }
 
+        if isComposing && hasCachedContext {
+            return ImeFieldFacts(
+                before: cachedBefore,
+                after: cachedAfter,
+                composing: true,
+                traits: traits,
+                canRemove: true,
+                selection: nil,
+                app: app
+            )
+        }
+
         let before: String?
         if let rawBefore = proxy.documentContextBeforeInput {
             if isComposing && rawBefore.hasSuffix(shownComposing) {
@@ -141,6 +184,10 @@ public final class CoreInputAdapter {
         }
 
         let after = proxy.documentContextAfterInput.map { String($0.prefix(Self.afterMaxLength)) }
+        cachedBefore = before
+        cachedAfter = after
+        hasCachedContext = true
+
         let selection: String?
         if !isComposing, let sel = proxy.selectedText, !sel.isEmpty {
             selection = sel
@@ -206,7 +253,12 @@ public final class CoreInputAdapter {
                 proxy.unmarkText()
                 shownComposing = ""
             }
-            recordOwnEdit(from: proxy)
+            // 確定がない純粋な未確定更新かつ文脈キャッシュがあるときは XPC を呼ばずに期待スナップショットを作る
+            if result.commits.isEmpty && hasCachedContext {
+                recordOwnComposingEditLocally()
+            } else {
+                recordOwnEdit(from: proxy)
+            }
         } else {
             shownComposing = result.view?.text ?? ""
         }
