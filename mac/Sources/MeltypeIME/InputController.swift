@@ -335,16 +335,21 @@ final class MeltypeInputController: IMKInputController, ModeServiceTarget {
                 if caret != NSNotFound && caret >= length { range = NSRange(location: caret - length, length: length) }
             }
             let caretBack = edit.moveCaretBack ?? 0
-            let movesCaret = caretBack > 0 && result.view == nil && index == result.commits.count - 1
+            let caretForward = edit.moveCaretForward ?? 0
+            let movesCaret = (caretBack > 0 || caretForward > 0) && result.view == nil && index == result.commits.count - 1
             var insertion = range
             if movesCaret && insertion.location == NSNotFound {
                 insertion = client.markedRange()
                 if insertion.location == NSNotFound || insertion.length == 0 { insertion = client.selectedRange() }
             }
-            client.insertText(NSAttributedString(string: edit.text), replacementRange: range)
-            hasMarkedText = false
+            if !edit.text.isEmpty || range.location != NSNotFound || hasMarkedText {
+                client.insertText(NSAttributedString(string: edit.text), replacementRange: range)
+                hasMarkedText = false
+            }
             if movesCaret && insertion.location != NSNotFound {
-                moveCaretBack(caretBack, after: insertion.location + (edit.text as NSString).length, in: client)
+                let expected = insertion.location + (edit.text as NSString).length
+                if caretBack > 0 { moveCaret(caretBack, key: CGKeyCode(kVK_LeftArrow), after: expected, in: client) }
+                if caretForward > 0 { moveCaret(caretForward, key: CGKeyCode(kVK_RightArrow), after: expected, in: client) }
             }
         }
         if let view = result.view {
@@ -354,7 +359,7 @@ final class MeltypeInputController: IMKInputController, ModeServiceTarget {
         }
     }
 
-    private func moveCaretBack(_ count: Int, after expected: Int, in client: IMKTextInput) {
+    private func moveCaret(_ count: Int, key: CGKeyCode, after expected: Int, in client: IMKTextInput) {
         guard Self.active === self,
               let front = NSWorkspace.shared.frontmostApplication,
               front.bundleIdentifier == client.bundleIdentifier(),
@@ -369,8 +374,8 @@ final class MeltypeInputController: IMKInputController, ModeServiceTarget {
         // 私有のキー状態で送り、確定時に押したままの Shift などを引き継がない。
         guard let source = CGEventSource(stateID: .privateState) else { return }
         for _ in 0..<count {
-            guard let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_LeftArrow), keyDown: true),
-                  let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_LeftArrow), keyDown: false) else { return }
+            guard let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
+                  let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) else { return }
             down.flags = []
             up.flags = []
             down.postToPid(front.processIdentifier)

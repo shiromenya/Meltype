@@ -51,6 +51,7 @@ struct TextEdit: Decodable {
     let text: String
     let removeBefore: String?
     let moveCaretBack: Int?
+    let moveCaretForward: Int?
 }
 
 struct CompositionView: Decodable {

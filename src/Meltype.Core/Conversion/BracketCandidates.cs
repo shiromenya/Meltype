@@ -55,6 +55,23 @@ internal sealed record BracketCandidates(List<string> Candidates, List<Candidate
     /// <summary>空の括弧ペア (候補に出す組) か。設定「カッコを打ったら中にカーソルを移動」の対象。</summary>
     internal static bool IsEmptyPair(string text) => Entries.Any(e => e.Pair == text);
 
+    /// <summary>押した閉じ括弧キー key が、キャレット直後の文字 nextChar (同じ系統の閉じ括弧) に対応するか。</summary>
+    internal static bool MatchesClosingKey(char key, char nextChar) =>
+        ClosingKeyGroup(key) is { } group && Entries.Any(e => e.Group == group && e.Pair[1] == nextChar);
+
+    /// <summary>text の最後の行に、closingKey と同じ系統の未閉じ開き括弧があるか。</summary>
+    internal static bool HasUnclosedOpener(string? text, char closingKey) =>
+        ClosingKeyGroup(closingKey) is { } group && UnclosedOpener(text, group) is not null;
+
+    private static Group? ClosingKeyGroup(char key) => key switch
+    {
+        ')' => Group.Round,
+        ']' => Group.Square,
+        '}' => Group.Curly,
+        '>' => Group.Angle,
+        _ => null,
+    };
+
     internal static BracketCandidates? For(string input, string? precedingText = null)
     {
         // 本文・空白・不一致の組・複数組は対象外。文章中の括弧の変換には介入しない。

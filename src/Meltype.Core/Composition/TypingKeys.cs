@@ -213,6 +213,15 @@ internal static class TypingKeys
         }
         if (KeyStrokes.CharOf(key) is { } ch && !char.IsControl(ch) && ch != ' ')
         {
+            if (CompositionKeys.CanSkipClosingBracket(env, ch, scene))
+            {
+                if (CompositionPredictions.SelectedPrediction(scene.Input) is { } prediction)
+                    CompositionCommit.CommitPrediction(state, scene.Input, env, prediction);
+                else
+                    CompositionCommit.Commit(state, Set(state, scene, scene.Input with { Text = scene.Input.Text.Settle() }), env);
+                CompositionOutput.MoveCaretForward(state, env, 1);
+                return;
+            }
             // 打ち始めの ・ を Space で / にしてから打った名前 (/help) は、/ を確定して半角のままアプリへ渡す。
             if (scene is not CompositionScene.Converting { Conversion.ChosenClauses: [{ Text: "/" }] } || !TypedText.Of(scene.Input.Text, env).IsSlashAtStart || !SigilWord.IsNameChar(ch))
             {

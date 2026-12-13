@@ -106,12 +106,18 @@ internal class CoreInputAdapter(
                         caret.replaced(remove, 0)
                     }
                     // While composing text is shown, commitText replaces it.
-                    input.commitText(edit.text, 1)
-                    caret.replaced(shown.length, edit.text.length)
-                    shown = ""
+                    if (edit.text.isNotEmpty() || shown.isNotEmpty()) {
+                        input.commitText(edit.text, 1)
+                        caret.replaced(shown.length, edit.text.length)
+                        shown = ""
+                    }
                     if (edit.moveCaretBack > 0) {
-                        moveCaretBack(input, edit.moveCaretBack)
+                        moveCaret(input, -edit.moveCaretBack)
                         caret.movedBack(edit.moveCaretBack)
+                    }
+                    if (edit.moveCaretForward > 0) {
+                        moveCaret(input, edit.moveCaretForward)
+                        caret.movedForward(edit.moveCaretForward)
                     }
                 }
                 val view = result.view
@@ -152,16 +158,18 @@ internal class CoreInputAdapter(
         }
     }
 
-    /** Moves the cursor [count] UTF-16 units to the left of where the last commit left it. */
-    private fun moveCaretBack(input: InputConnection, count: Int) {
+    /** Moves the cursor by [delta] UTF-16 units relative to where the last commit left it (negative = left, positive = right). */
+    private fun moveCaret(input: InputConnection, delta: Int) {
         val extracted = input.getExtractedText(ExtractedTextRequest(), 0)
         if (extracted != null && extracted.selectionStart >= 0) {
-            val position = (extracted.startOffset + extracted.selectionStart - count).coerceAtLeast(0)
+            val maxPosition = extracted.startOffset + extracted.text.length
+            val position = (extracted.startOffset + extracted.selectionStart + delta).coerceIn(0, maxPosition)
             input.setSelection(position, position)
         } else {
-            repeat(count) {
-                input.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT))
-                input.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_LEFT))
+            val keyCode = if (delta < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
+            repeat(kotlin.math.abs(delta)) {
+                input.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+                input.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
             }
         }
     }

@@ -63,6 +63,17 @@ internal static class CompositionOutput
         commits[^1] = commits[^1] with { CaretBack = commits[^1].CaretBack + count };
     }
 
+    /// <summary>直前の確定のあと (または何も入れずに)、キャレットを count 文字だけ右へ進める (閉じ括弧のスキップ)。</summary>
+    public static void MoveCaretForward(CompositionState state, CompositionEnv env, int count)
+    {
+        if (count <= 0) return;
+        var commits = env.Output.Commits;
+        if (commits.Count > 0) commits[^1] = commits[^1] with { CaretForward = commits[^1].CaretForward + count };
+        else commits.Add(new TextEdit(0, "", CaretForward: count));
+        // キャレットが動いたので直前の語は確定し直せない
+        state.Last = state.Last with { Committed = "" };
+    }
+
     /// <summary>
     /// 確定し直し: キャレットの前の count 文字を replacement に置き換えて、続けて今確定した語 (current) を入れる。
     /// 前の文字を消せなかったときに current だけを入れられるように、分けて渡す (Meltype IME など。<see cref="TextEdit"/>)。

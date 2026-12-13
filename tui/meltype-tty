@@ -246,7 +246,7 @@ def main(argv):
         if shown:
             draw(None)
         for edit in result["commits"]:
-            os.write(master, (edit["text"] + "\x1b[D" * edit["moveCaretBack"]).encode())
+            os.write(master, (edit["text"] + "\x1b[D" * edit["moveCaretBack"] + "\x1b[C" * edit["moveCaretForward"]).encode())
         draw(result["view"])
         return result["consumed"]
 

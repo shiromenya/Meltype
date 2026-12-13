@@ -379,7 +379,8 @@ public sealed class Settings
      Description("英語の中と Markdown の記号は常に半角です。")]
     public Dictionary<string, string> Symbols { get; set; } = [];
 
-    [Category("記号・スペース"), DisplayName("カッコを打ったら中にカーソルを移動")]
+    [Category("記号・スペース"), DisplayName("カッコを打ったら中にカーソルを移動"),
+     Description("括弧の直前で同じ閉じ括弧を打つと、二重に入れず外へ抜けます。")]
     public bool CursorIntoBrackets { get; set; }
 
     [Category("記号・スペース"), DisplayName("z + 記号・hjkl"),

@@ -17,10 +17,10 @@ namespace Meltype.Composition;
 /// 入力欄への書き込み 1 回分。キャレットの前の Expect (DeleteBefore 文字) を消してから Text を入れる (確定し直すとき以外は DeleteBefore が 0)。
 /// 確定し直しは、ImeSession がフロントの渡したキャレットの前の文字と Expect を照合してから出す。フロントは照合せずに、Expect の長さ (入力欄の単位) だけ消す。
 /// Current は、確定し直すときに Text の後ろに続けて入る、今確定した語 (先に今の語を入れてから前を書き換えるフロント向け)。
-/// CaretBack は、この確定を入れた後、末尾から左へ戻す UTF-16 の文字数。クリックなどで入力先が移ったときは、フロント側で移動を適用しない。
+/// CaretBack は、この確定を入れた後、末尾から左へ戻す UTF-16 の文字数。CaretForward は右へ進める UTF-16 の文字数 (閉じ括弧のスキップ)。クリックなどで入力先が移ったときは、フロント側で移動を適用しない。
 /// </summary>
 /// Paste は、キーを送って文字を入れるフロント (Meltype キーボード) が、貼り付けで入れるか (アプリ別設定の「確定した文字の入れ方」・改行を含む文)。
-public readonly record struct TextEdit(int DeleteBefore, string Text, string? Expect = null, string? Current = null, int CaretBack = 0, bool Paste = false);
+public readonly record struct TextEdit(int DeleteBefore, string Text, string? Expect = null, string? Current = null, int CaretBack = 0, bool Paste = false, int CaretForward = 0);
 
 /// <summary>
 /// 1 回のキー入力の結果。Consumed が false ならそのキーはアプリにそのまま渡す (Commits を入れた後で)。
@@ -51,6 +51,7 @@ public sealed record SessionResult(bool Consumed, IReadOnlyList<TextEdit> Commit
             builder.Append(",\"currentWord\":");
             AppendNullable(builder, rewrite ? Commits[i].Current : null);
             builder.Append(",\"moveCaretBack\":").Append(Commits[i].CaretBack);
+            builder.Append(",\"moveCaretForward\":").Append(Commits[i].CaretForward);
             builder.Append(",\"insertByPaste\":").Append(Commits[i].Paste ? "true" : "false");
             builder.Append('}');
         }

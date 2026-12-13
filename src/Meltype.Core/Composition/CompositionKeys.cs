@@ -156,6 +156,16 @@ internal static class CompositionKeys
             else CompositionDirectInput.Hold(state, CompositionLifecycle.StartJudging(state, env), env, key);
             return;
         }
+        StartWithChar(state, env, direct, c, letter);
+    }
+
+    private static void StartWithChar(CompositionState state, CompositionEnv env, bool direct, char? c, bool letter)
+    {
+        if (!direct && c is { } closing && CanSkipClosingBracket(env, closing))
+        {
+            CompositionOutput.MoveCaretForward(state, env, 1);
+            return;
+        }
         // 句読点・かぎかっこ・長音・中黒・数字でも入力を始める (、。「」ー・)。英数状態ではそのまま通す。
         if (letter || (c is { } symbol && StartsWithSymbol(symbol) && !direct))
         {
@@ -164,6 +174,24 @@ internal static class CompositionKeys
             return;
         }
         KeyStrokes.PassKey(state, env);
+    }
+
+    /// <summary>
+    /// 設定「カッコを打ったら中にカーソルを移動」が ON で、キャレット直後が対応する閉じ括弧ならスキップできるか。
+    /// 選択中・読みの途中を編集中・保護区間・未確定入力内に同じ系統の未閉じ開き括弧があるときはスキップしない。
+    /// </summary>
+    internal static bool CanSkipClosingBracket(CompositionEnv env, char closingKey, CompositionScene.WithInput? scene = null)
+    {
+        if (!env.Settings.CursorIntoBrackets || !string.IsNullOrEmpty(env.Selection)) return false;
+        if (CompositionOutput.After(env) is not { Length: > 0 } after || !BracketCandidates.MatchesClosingKey(closingKey, after[0])) return false;
+        if (scene is null) return true;
+        if (scene.Input.Text.HasTail || CompositionLifecycle.IsProtectedInput(scene)) return false;
+        var raw = TypedText.Of(scene.Input.Text, env).Raw;
+        if (BracketCandidates.HasUnclosedOpener(raw, closingKey)) return false;
+        var display = scene is CompositionScene.Converting converting
+            ? ChosenClause.Composed(converting.Conversion.ChosenClauses).Text
+            : LiveConversion.CommittedDisplay(scene.Input.Text, env).Text;
+        return !BracketCandidates.HasUnclosedOpener(display, closingKey);
     }
 
     /// <summary>

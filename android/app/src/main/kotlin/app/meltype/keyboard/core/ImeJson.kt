@@ -25,7 +25,7 @@ internal data class ImeFieldFacts(
 )
 
 /** 確定する文字。[removeBefore] があれば、キャレットの前のその長さ (UTF-16) を消してから [text] を入れる (照合は Core が済ませている)。 */
-internal data class ImeCommit(val text: String, val removeBefore: String?, val moveCaretBack: Int)
+internal data class ImeCommit(val text: String, val removeBefore: String?, val moveCaretBack: Int, val moveCaretForward: Int = 0)
 
 /** 一覧は 1 つだけ (変換の候補か予測変換の候補か)。CandidateClicked の番号はこの [items] の番号。 */
 internal data class ImeCandidates(
@@ -212,6 +212,7 @@ internal object ImeJson {
                     text = edit.getString("text"),
                     removeBefore = if (edit.isNull("removeBefore")) null else edit.getString("removeBefore"),
                     moveCaretBack = edit.getInt("moveCaretBack"),
+                    moveCaretForward = edit.optInt("moveCaretForward", 0),
                 )
             },
             view = if (result.isNull("view")) null else view(result.getJSONObject("view")),

@@ -52,6 +52,13 @@ internal class CaretWatch {
         expect(to, to)
     }
 
+    /** An own edit moved the caret [count] units to the right (moveCaretForward). */
+    fun movedForward(count: Int) {
+        if (lost || count <= 0) return
+        val to = start + count
+        expect(to, to)
+    }
+
     /** An own edit moved the caret by an unknown amount (a key the Core passed on to the app). */
     fun lose() {
         lost = true

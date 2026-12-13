@@ -697,6 +697,10 @@ private:
                     ic->forwardKey(fcitx::Key(FcitxKey_Left), false);
                     ic->forwardKey(fcitx::Key(FcitxKey_Left), true);
                 }
+                for (int i = 0; i < edit.integer("moveCaretForward"); i++) {
+                    ic->forwardKey(fcitx::Key(FcitxKey_Right), false);
+                    ic->forwardKey(fcitx::Key(FcitxKey_Right), true);
+                }
             }
         }
         auto *view = result.get("view");

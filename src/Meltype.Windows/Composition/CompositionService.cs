@@ -262,6 +262,15 @@ internal sealed class CompositionService : IDisposable
         }
     }
 
+    public void MoveCaretForward(int count)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            Replay(new KeyEvent(VirtualKeys.Right, 0, false, false, false, Environment.TickCount64));
+            Replay(new KeyEvent(VirtualKeys.Right, 0, false, true, false, Environment.TickCount64));
+        }
+    }
+
     public void DeleteBackward(int count)
     {
         if (count <= 0) return;

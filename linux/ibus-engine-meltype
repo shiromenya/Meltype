@@ -128,6 +128,7 @@ ALT_KEYS = (0xA4, 0xA5)
 
 # 矢印キー (←) のキーコード (確定したあとにキャレットを戻す)
 KEYCODE_LEFT = 105
+KEYCODE_RIGHT = 106
 
 
 # ---- 入力エンジン ----
@@ -387,6 +388,9 @@ class MeltypeEngine(IBus.Engine):
             for _ in range(edit["moveCaretBack"]):
                 self.forward_key_event(IBus.KEY_Left, KEYCODE_LEFT, 0)
                 self.forward_key_event(IBus.KEY_Left, KEYCODE_LEFT, IBus.ModifierType.RELEASE_MASK)
+            for _ in range(edit["moveCaretForward"]):
+                self.forward_key_event(IBus.KEY_Right, KEYCODE_RIGHT, 0)
+                self.forward_key_event(IBus.KEY_Right, KEYCODE_RIGHT, IBus.ModifierType.RELEASE_MASK)
         view = result["view"]
         if view:
             self._show_preedit(view)

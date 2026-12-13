@@ -137,6 +137,7 @@ internal static class TypingHarness
                     Document += edit.Text;
                 }
                 for (var i = 0; i < edit.CaretBack; i++) Events.Add("down:25");
+                for (var i = 0; i < edit.CaretForward; i++) Events.Add("down:27");
             }
             if (result.Consumed || vk == 0) return;
             Events.Add($"{(captured ? "down" : "passed")}:{vk:X2}");

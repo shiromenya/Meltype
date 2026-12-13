@@ -408,8 +408,9 @@ internal sealed class KeyboardFront : IImeEnvironment, IDisposable
         _injector.Inject(ModifierRelease(held));
         try
         {
-            _composition.Insert(edit.DeleteBefore, edit.Text, edit.Paste);
+            if (edit.DeleteBefore > 0 || edit.Text.Length > 0) _composition.Insert(edit.DeleteBefore, edit.Text, edit.Paste);
             _composition.MoveCaretBackward(edit.CaretBack);
+            _composition.MoveCaretForward(edit.CaretForward);
         }
         finally
         {
