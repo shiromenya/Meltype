@@ -97,6 +97,7 @@ internal static class ImeSession
         var field = e.Field ?? state.Field;
         if (ImeFields.ForbidsLearning(field)) CompositionController.MarkPrivate(state.Composition);
         if (ImeFields.IsPassword(field)) return HandlePassword(state, env, e, rev);
+        var previousField = state.Field;
         state.Field = field;
         env = ForField(state, env);
         var settings = env.App;
@@ -108,7 +109,10 @@ internal static class ImeSession
         var game = ApplyGame(state, env.Settings);
         var before = CodeLines.LineBefore(state, e.Field);
         var (fieldModes, fieldKey) = InputModes.FieldModeOf(env, state.Field);
-        if (e is ImeEvent.WithCaret { Caret.FocusEntered: true }) InputModes.EnterField(state, env, active && !game, before);
+        var enteredAlphanumeric = !ImeFields.IsAlphanumericField(previousField) && ImeFields.IsAlphanumericField(state.Field);
+        var leftAlphanumeric = state.AutoDirectRestore && ImeFields.IsAlphanumericField(previousField) && !ImeFields.IsAlphanumericField(state.Field);
+        if (e is ImeEvent.WithCaret { Caret.FocusEntered: true } || enteredAlphanumeric || leftAlphanumeric)
+            InputModes.EnterField(state, env, active && !game, before);
         var wasJapanese = InputModes.ShowsJapanese(state, before, settings);
         var composing = IsComposing(state);
         var handled = Dispatch(state, env, e, active, wasJapanese, before, lastSnippet);
@@ -117,6 +121,7 @@ internal static class ImeSession
         // 日本語のままだと閉じたあとの移動のキー (WASD) が変換中の文字になる。チャットを送る・閉じる前の Enter・Esc を区切りにする
         if (game && composing && !IsComposing(state) && e is ImeEvent.KeyPressed { Key.Vk: VirtualKeys.Return or VirtualKeys.Escape }) CompositionController.SetDirect(state.Composition, true);
         CodeLines.TrackLine(state, e, result);
+        if (handled.ExplicitChange) state.AutoDirectRestore = false;
         InputModes.RememberFieldMode(state, e, result, handled.ExplicitChange, wasJapanese, InputModes.ShowsJapanese(state, before, settings), fieldModes, fieldKey);
         return new(StateAfter(state, env, e, active, game, handled.ExplicitChange && InputModes.ShowsJapanese(state, before, settings) != wasJapanese, before, result, rev), result);
     }

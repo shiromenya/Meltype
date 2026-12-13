@@ -24,12 +24,32 @@ internal static class InputModes
         (ImeFields.ForbidsLearning(field) || !env.Settings.ForApp(field?.App).LearningEnabled ? null : env.Parts.Services.FieldModes,
          FieldModes.KeyOf(field?.App, field?.Element?.ClassName));
 
-    /// <summary>入力欄に入った: まだ何も打っていないことにし、前にこの入力欄で切り替えたモードにする。switches が false (受け持たない・ゲーム) なら切り替えない。</summary>
+    /// <summary>入力欄に入った: まだ何も打っていないことにし、前にこの入力欄で切り替えたモード (またはメール・URL 等の英数欄の自動切替 / 復帰) にする。switches が false (受け持たない・ゲーム) なら切り替えない。</summary>
     internal static void EnterField(ImeSessionState state, ImeEnv env, bool switches, string? before)
     {
         state.FreshFocus = true;
-        if (switches && !ImeSession.IsComposing(state) && LearnedMode(env, state.Field) is { } learned && learned != ShowsJapanese(state, before, env.App))
-            Switch(state, env, learned, before, toggle: false);
+        if (!switches || ImeSession.IsComposing(state)) return;
+        if (LearnedMode(env, state.Field) is { } learned)
+        {
+            state.AutoDirectRestore = false;
+            if (learned != ShowsJapanese(state, before, env.App)) Switch(state, env, learned, before, toggle: false);
+            return;
+        }
+        if (ImeFields.IsAlphanumericField(state.Field))
+        {
+            if (ShowsJapanese(state, before, env.App))
+            {
+                state.AutoDirectRestore = true;
+                Switch(state, env, false, before, toggle: false);
+            }
+            return;
+        }
+        if (state.AutoDirectRestore)
+        {
+            state.AutoDirectRestore = false;
+            if (!ShowsJapanese(state, before, env.App) && !CodeLines.CodeEnglishAt(state, before, env.App))
+                Switch(state, env, true, before, toggle: false);
+        }
     }
 
     /// <summary>

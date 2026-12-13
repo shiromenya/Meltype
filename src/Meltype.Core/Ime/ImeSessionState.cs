@@ -50,6 +50,9 @@ internal sealed class ImeSessionState
     // セッションはキーで作るので、作ったときはまだ何も打っていない
     public bool FreshFocus = true;
 
+    // メール・URL 等の英数欄へ入ったときに自動で日本語から英数へ切り替えた (次の通常欄へ移ったら日本語へ戻す)
+    public bool AutoDirectRestore;
+
     // ワークアラウンド: この入力欄の今の行のうち、本体が知っている文字 (通したキーの文字と確定した文字)。
     // キャレットが打つ以外で動いたら、空 (作ったときと同じ状態) に戻す
     public readonly StringBuilder Line = new();

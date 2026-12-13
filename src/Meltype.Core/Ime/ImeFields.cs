@@ -65,4 +65,88 @@ internal static class ImeFields
     public static bool AnnouncesFocus(ImeEvent e) => e is ImeEvent.WithCaret { Caret.FocusEntered: true } && !ShellApps.Contains(e.Field?.App ?? "");
 
     internal static readonly HashSet<string> ShellApps = new(StringComparer.Ordinal) { "gnome-shell" };
+
+    // メール・URL・電話・郵便番号・ID 欄のラベルとして妥当な長さの上限 (長い説明文への誤爆を防ぐ)
+    private const int MaxAlphanumericLabelLength = 32;
+
+    private static readonly string[] AlphanumericExcludedTerms =
+    [
+        "本文", "件名", "タイトル", "題名", "名前", "氏名", "名称", "内容", "説明", "コメント",
+        "メッセージ", "メモ", "備考", "住所", "検索", "サーチ", "フィルター", "フィルタ",
+        "お問い合わせ", "質問", "感想", "ふりがな", "フリガナ", "カナ", "かな", "漢字", "日本語",
+        "チャット", "chat", "search",
+    ];
+
+    private static readonly string[] AlphanumericFieldTerms =
+    [
+        "メールアドレス", "ﾒｰﾙｱﾄﾞﾚｽ", "e-mail", "email", "mail address",
+        "webサイト", "ウェブサイト", "ホームページ",
+        "郵便番号", "電話番号", "携帯番号", "fax番号", "phone", "zip code", "postal code",
+        "ユーザーid", "ユーザid", "ログインid", "会員id", "アカウントid", "user id", "login id", "username", "user name",
+    ];
+
+    // 短い ASCII 語は前後が ASCII 英字でないこと (単語境界) を要求し、hotel・tell・curly 等への誤爆を防ぐ
+    private static readonly string[] AlphanumericWordBoundaryTerms = ["url", "tel"];
+
+    /// <summary>
+    /// 入力欄のラベル (<see cref="ImeElement.Name"/>) がメールアドレス・URL・電話番号・郵便番号・ログイン ID などの
+    /// 英数字で打つ入力欄か。該当するなら自動で英数 (直接入力) に切り替える。
+    /// </summary>
+    internal static bool IsAlphanumericField(ImeField? field)
+    {
+        if (field?.Element?.Name is not { Length: > 0 } raw) return false;
+        if (IsPassword(field) || IsTerminal(field) ||
+            field.Traits.Contains(ImeTrait.Email) || field.Traits.Contains(ImeTrait.Numeric) || field.Traits.Contains(ImeTrait.NonText))
+            return false;
+
+        var trimmed = raw.AsSpan().Trim();
+        if (trimmed.IsEmpty || trimmed.Length > MaxAlphanumericLabelLength) return false;
+
+        Span<char> buffer = stackalloc char[MaxAlphanumericLabelLength];
+        var normalized = NormalizeLabel(trimmed, buffer);
+        if (ContainsAny(normalized, AlphanumericExcludedTerms)) return false;
+        return ContainsAny(normalized, AlphanumericFieldTerms) || ContainsWordBoundaryAny(normalized, AlphanumericWordBoundaryTerms);
+    }
+
+    private static ReadOnlySpan<char> NormalizeLabel(ReadOnlySpan<char> source, Span<char> destination)
+    {
+        for (var i = 0; i < source.Length; i++)
+        {
+            var c = source[i];
+            if (c is >= 'Ａ' and <= 'Ｚ') c = (char)(c - 'Ａ' + 'a');
+            else if (c is >= 'ａ' and <= 'ｚ') c = (char)(c - 'ａ' + 'a');
+            else if (c is >= 'A' and <= 'Z') c = (char)(c - 'A' + 'a');
+            else if (c is '－' or '‐' or '−') c = '-';
+            else if (c == '　') c = ' ';
+            destination[i] = c;
+        }
+        return destination[..source.Length];
+    }
+
+    private static bool ContainsAny(ReadOnlySpan<char> text, string[] terms)
+    {
+        foreach (var term in terms)
+            if (text.Contains(term, StringComparison.Ordinal)) return true;
+        return false;
+    }
+
+    private static bool ContainsWordBoundaryAny(ReadOnlySpan<char> text, string[] terms)
+    {
+        foreach (var term in terms)
+        {
+            var start = 0;
+            while (start <= text.Length - term.Length)
+            {
+                var offset = text[start..].IndexOf(term, StringComparison.Ordinal);
+                if (offset < 0) break;
+                var index = start + offset;
+                var end = index + term.Length;
+                var leftOk = index == 0 || !char.IsAsciiLetter(text[index - 1]);
+                var rightOk = end == text.Length || !char.IsAsciiLetter(text[end]);
+                if (leftOk && rightOk) return true;
+                start = index + 1;
+            }
+        }
+        return false;
+    }
 }
