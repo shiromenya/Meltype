@@ -153,7 +153,7 @@ internal static class CompositionCommit
         if (record) parts.Add($"読み「{TypedText.Of(typed, env).AllKana(final: true)}」");
         // 区切りは、表示に使ったのと同じ計算 (Segments) から取る
         if (typed.Mode == DisplayMode.Auto) parts.Add(TypedText.Of(typed, env).ExplainSegments());
-        else parts.Add($"F6〜F10 で選んだ表示 ({typed.Mode})");
+        else parts.Add(scene.Input.ModeByKey ? $"F6〜F10 で選んだ表示 ({typed.Mode})" : $"入力欄の表示 ({typed.Mode})");
         if (scene is CompositionScene.Converting { Conversion.ChosenClauses: var clauses })
             parts.Add("文節 " + string.Join(" | ", clauses.Select(c => (record ? $"{c.Reading}→{c.Text}" : $"({c.Reading.Length} 文字)") + (c.Changed ? " (選び直した)" : ""))));
         else if (record && typed.Mode.IsKana())

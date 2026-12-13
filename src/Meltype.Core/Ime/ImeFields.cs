@@ -68,12 +68,14 @@ internal static class ImeFields
     internal static readonly HashSet<string> ShellApps = new(StringComparer.Ordinal) { "gnome-shell" };
 
     // ふりがな・フリガナ欄のラベルとして妥当な長さの上限 (長い説明文・自由記述欄への誤爆を防ぐ)
-    private const int MaxFuriganaLabelLength = 20;
+    private const int MaxFuriganaLabelLength = 24;
 
     private static readonly string[] FuriganaExcludedTerms =
     [
         "漢字", "検索", "サーチ", "コメント", "メッセージ", "備考", "住所", "メール", "パスワード",
-        "url", "URL", "。", "ありません", "ません", "ではない", "について", "ください", "感想", "テスト", "別", "次", "下",
+        "url", "URL", "。", "ありません", "ません", "ではない", "不可", "禁止", "以外", "除く",
+        "英数", "半角英", "アルファベット", "ローマ字", "NG", "について", "感想", "内容", "お問い合わせ", "本文", "理由", "テスト",
+        "下の欄", "次の欄", "別欄",
     ];
 
     private static readonly string[] HalfWidthKatakanaHints = ["半角カタカナ", "半角カナ", "ﾊﾝｶｸｶﾀｶﾅ", "ﾊﾝｶｸｶﾅ"];
@@ -108,27 +110,17 @@ internal static class ImeFields
     internal static DisplayMode? FuriganaMode(ImeField? field)
     {
         if (field?.Element?.Name is not { Length: > 0 } raw) return null;
-        if (IsPassword(field) || IsTerminal(field) ||
-            field.Traits.Contains(ImeTrait.Email) || field.Traits.Contains(ImeTrait.Numeric) || field.Traits.Contains(ImeTrait.NonText))
-            return null;
+        // ASCII だけの要素名 (エディターのファイル名や英語 UI 等) は、かな文字を含まないため割り当てなしで即座に抜ける
+        if (!ContainsKanaChar(raw) || IsExcludedFuriganaField(field)) return null;
 
-        var label = raw.Trim();
-        if (label.Length == 0 || label.Length > MaxFuriganaLabelLength) return null;
-        foreach (var excluded in FuriganaExcludedTerms)
-        {
-            if (label.Contains(excluded, StringComparison.Ordinal)) return null;
-        }
+        var label = raw.AsSpan().Trim();
+        if (label.IsEmpty || label.Length > MaxFuriganaLabelLength || ContainsAny(label, FuriganaExcludedTerms)) return null;
 
         // 1. 明示的な文字種指定を最優先 (例: ふりがな（カタカナ） → カタカナ、フリガナ（ひらがな） → ひらがな)
-        foreach (var hint in HalfWidthKatakanaHints)
-            if (label.Contains(hint, StringComparison.Ordinal)) return DisplayMode.HalfWidthKatakana;
-        foreach (var hint in FullWidthKatakanaHints)
-            if (label.Contains(hint, StringComparison.Ordinal)) return DisplayMode.Katakana;
-        foreach (var hint in HiraganaHints)
-            if (label.Contains(hint, StringComparison.Ordinal)) return DisplayMode.Hiragana;
+        if (ExplicitFuriganaMode(label) is { } explicitMode) return explicitMode;
 
         // 2. 必須マーク・記号を除いた見出し語で判定
-        var normalized = NormalizeFuriganaLabel(label);
+        var normalized = NormalizeFuriganaLabel(label.ToString());
         if (normalized.Length == 0) return null;
         if (normalized.Contains("フリガナ", StringComparison.Ordinal) || normalized.Contains("ﾌﾘｶﾞﾅ", StringComparison.Ordinal) ||
             ExactKatakanaLabels.Contains(normalized))
@@ -137,6 +129,35 @@ internal static class ImeFields
             return DisplayMode.Hiragana;
 
         return null;
+    }
+
+    private static bool IsExcludedFuriganaField(ImeField field) =>
+        IsPassword(field) || IsTerminal(field) ||
+        field.Traits.Contains(ImeTrait.Email) || field.Traits.Contains(ImeTrait.Numeric) || field.Traits.Contains(ImeTrait.NonText);
+
+    private static DisplayMode? ExplicitFuriganaMode(ReadOnlySpan<char> label)
+    {
+        if (ContainsAny(label, HalfWidthKatakanaHints)) return DisplayMode.HalfWidthKatakana;
+        if (ContainsAny(label, FullWidthKatakanaHints)) return DisplayMode.Katakana;
+        if (ContainsAny(label, HiraganaHints)) return DisplayMode.Hiragana;
+        return null;
+    }
+
+    private static bool ContainsAny(ReadOnlySpan<char> text, string[] terms)
+    {
+        foreach (var term in terms)
+            if (text.Contains(term, StringComparison.Ordinal)) return true;
+        return false;
+    }
+
+    private static bool ContainsKanaChar(string text)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (c is (>= '\u3041' and <= '\u30FF') or (>= '\uFF66' and <= '\uFF9F')) return true;
+        }
+        return false;
     }
 
     private static string NormalizeFuriganaLabel(string label)

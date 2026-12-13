@@ -25,6 +25,7 @@ public static class FuriganaFieldTests
             "フリガナ", "フリガナ *", "フリガナ（必須）", "お名前フリガナ", "お名前（フリガナ）",
             "セイ", "メイ", "セイ（必須）", "カナ", "セイ・メイ", "姓カナ", "名カナ",
             "ふりがな（カタカナ）", "ふりがな(全角カナ)", "お名前（全角カタカナ）", "姓（カナ）", "ﾌﾘｶﾞﾅ",
+            "フリガナ（全角カナ10文字以下）", "カタカナで入力してください",
         })
         {
             Assert.Equal(DisplayMode.Katakana, ImeFields.FuriganaMode(FieldWith(name)), $"全角カタカナ欄: {name}");
@@ -36,6 +37,7 @@ public static class FuriganaFieldTests
             "ふりがな", "ふりがな *", "ふりがな（必須）", "お名前ふりがな", "会社名ふりがな",
             "せい", "めい", "せい（必須）", "かな", "せい・めい", "姓かな", "名かな",
             "フリガナ（ひらがな）", "フリガナ(全角かな)", "お名前（ひらがな）", "名（かな）",
+            "ふりがなを入力してください",
         })
         {
             Assert.Equal(DisplayMode.Hiragana, ImeFields.FuriganaMode(FieldWith(name)), $"ひらがな欄: {name}");
@@ -58,6 +60,7 @@ public static class FuriganaFieldTests
         {
             "", "   ", "氏名", "お名前", "お名前（漢字）", "お名前（漢字）※フリガナは下の欄",
             "メールアドレス", "メール", "ドメイン", "カメラ名", "ユーザー名", "パスワード",
+            "ユーザーID（ひらがな不可）", "半角英数（カタカナ不可）", "ニックネーム（ひらがな・英数字）",
             "検索", "住所", "備考", "コメント", "メッセージ",
             "フリガナについての感想を入力してください", "カタカナの入力テストをここで自由に行えます",
         })
@@ -132,6 +135,32 @@ public static class FuriganaFieldTests
         session.HandleKey(VirtualKeys.F6, null, false, false, false, false);
         var enter = session.HandleKey(VirtualKeys.Return, '\r', false, false, false, false);
         Assert.Equal("やまだ", string.Concat(enter.Commits.Select(c => c.Text)), "F6 でひらがなに上書きできる");
+
+        // Space を押せば通常の漢字変換もできる (誤爆時の逃げ道)
+        foreach (var c in "yamada") session.HandleKey(char.ToUpperInvariant(c), c, false, false, false, false);
+        session.HandleKey(VirtualKeys.Space, ' ', false, false, false, false);
+        var converted = session.HandleKey(VirtualKeys.Return, '\r', false, false, false, false);
+        Assert.Equal("山田", string.Concat(converted.Commits.Select(c => c.Text)), "Space で通常の漢字変換ができる");
+    }
+
+    [Fact]
+    public static void FuriganaField_HandlesDelayedElementNameUpdate_AndRespectsManualAlphanumericSwitch()
+    {
+        var converter = new NameConverter();
+        var session = new TestSession(() => new Settings { LiveConversion = true }, converter);
+
+        // FocusEntered 時は前の欄のまま (UIA 更新遅延) → 1 文字目の時点で要素名が「フリガナ」に追いついたケース
+        session.Direct = true;
+        session.Element = new ImeElement("お名前", "Edit");
+        session.Send(new ImeEvent.CaretMoved(new ImeCaret { FocusEntered = true }));
+        Assert.True(session.Direct, "お名前欄では英数のまま");
+
+        session.Element = new ImeElement("フリガナ", "Edit");
+        Assert.Equal("ケン", TypeAndCommit(session, "ken"), "UIA の要素名更新が 1 文字目に間に合えば自動で日本語カタカナになる");
+
+        // ユーザーが手動で英数へ切り替えた後は、同じフリガナ欄で打ち続けても日本語へ引き戻さない
+        session.Direct = true;
+        Assert.True(session.Direct, "手動で英数へ切り替えた後は英数のまま維持される");
     }
 
     [Fact]

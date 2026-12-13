@@ -97,6 +97,7 @@ internal static class ImeSession
         var field = e.Field ?? state.Field;
         if (ImeFields.ForbidsLearning(field)) CompositionController.MarkPrivate(state.Composition);
         if (ImeFields.IsPassword(field)) return HandlePassword(state, env, e, rev);
+        var previousField = state.Field;
         state.Field = field;
         env = ForField(state, env);
         var settings = env.App;
@@ -108,7 +109,9 @@ internal static class ImeSession
         var game = ApplyGame(state, env.Settings);
         var before = CodeLines.LineBefore(state, e.Field);
         var (fieldModes, fieldKey) = InputModes.FieldModeOf(env, state.Field);
-        if (e is ImeEvent.WithCaret { Caret.FocusEntered: true }) InputModes.EnterField(state, env, active && !game, before);
+        // フォーカス移動直後に UI Automation の要素名取得がわずかに遅れる場合でも、初めてふりがな欄と分かった瞬間にモードを合わせる
+        var enteredFurigana = ImeFields.FuriganaMode(previousField) is null && ImeFields.FuriganaMode(state.Field) is not null;
+        if (e is ImeEvent.WithCaret { Caret.FocusEntered: true } || enteredFurigana) InputModes.EnterField(state, env, active && !game, before);
         var wasJapanese = InputModes.ShowsJapanese(state, before, settings);
         var composing = IsComposing(state);
         var handled = Dispatch(state, env, e, active, wasJapanese, before, lastSnippet);
