@@ -236,9 +236,10 @@ internal sealed class KeyCountAnalysis : KeyCountCanvas
         _keyTotal = Math.Max(1, _keys.Values.Sum());
         _top = [.. keys.Take(10)];
         var a = analysis;
+        var speedSummary = a.AverageKpm > 0 ? $"平均速度 {a.AverageKpm:0} 打/分、" : "";
         AccessibleName = string.Join("、",
             $"よく打つキー {string.Join(" ", keys.Take(5).Select(p => p.Key))}",
-            $"左手 {a.LeftHandShare:P0}",
+            $"{speedSummary}左手 {a.LeftHandShare:P0}",
             $"よく打つ時間帯 {(a.PeakHour < 0 ? "-" : $"{a.PeakHour} 時台")}",
             $"連続日数 {a.Streak} 日",
             $"この 7 日間 {N(a.Last7Days)} 打");
@@ -256,6 +257,8 @@ internal sealed class KeyCountAnalysis : KeyCountCanvas
         y = Hands(g, a, margin, y, width) + U(28);
         y = Section(g, "よく打つキー", "上位 10 キー", margin, y, width);
         y = Ranking(g, margin, y, width) + U(28);
+        y = Section(g, "打ち間違いのクセ", "BackSpace で 1 文字打ち直した組み合わせ", margin, y, width);
+        y = Mistakes(g, a, margin, y, width) + U(28);
         y = Section(g, "1 日のリズム", "時間帯ごとの打鍵数", margin, y, width);
         y = Rhythm(g, a, margin, y, width) + U(28);
         y = Section(g, "日ごとの記録", "1 マス 1 日", margin, y, width);
@@ -375,7 +378,8 @@ internal sealed class KeyCountAnalysis : KeyCountCanvas
             Fill(g, bar, barHeight / 2F, left + right == 0 ? Empty : MeltypeLook.Pink);
             if (left > 0) Fill(g, bar with { Width = (float)(bar.Width * left) }, barHeight / 2F, MeltypeLook.Sky);
             Tip(bar, "英字・数字・記号のキーを、タッチタイピングで打つ手で分けた割合");
-            var facts = $"打ち直し (BackSpace・Delete) {a.CorrectionShare:P1}　　スペース {a.SpaceShare:P1}　　修飾キー {a.ModifierShare:P1}";
+            var speed = a.AverageKpm > 0 ? $"平均速度 {a.AverageKpm:0} 打/分　　" : "";
+            var facts = $"{speed}打ち直し (BackSpace・Delete) {a.CorrectionShare:P1}　　スペース {a.SpaceShare:P1}　　修飾キー {a.ModifierShare:P1}";
             Write(g, facts, Small, x, y + U(30), Muted);
         }
         return y + U(48);
@@ -417,6 +421,57 @@ internal sealed class KeyCountAnalysis : KeyCountCanvas
             Fill(g, bar, U(4), Empty);
             Fill(g, bar with { Width = Math.Max(bar.Height, bar.Width * count / max) }, U(4), shade);
             Tip(new RectangleF(left, top, columnWidth, rowHeight), $"{key}  {N(count)} 打 ({100.0 * count / _keyTotal:0.0}%)");
+        }
+        return y + perColumn * rowHeight;
+    }
+
+    /// <summary>打ち間違いのクセ (上位 6 組)。広い窓では 2 列に並べる。</summary>
+    private int Mistakes(Graphics? g, KeyCounter.Analysis a, int x, int y, int width)
+    {
+        var items = a.TopMistakes;
+        if (items is null || items.Count == 0)
+        {
+            if (g is not null) Write(g, "まだ記録がありません。", Body, x, y, Muted);
+            return y + U(20);
+        }
+        var rowHeight = U(30);
+        var columns = width >= U(520) ? 2 : 1;
+        var perColumn = (items.Count + columns - 1) / columns;
+        if (g is null) return y + perColumn * rowHeight;
+        var columnGap = U(28);
+        var columnWidth = (width - columnGap * (columns - 1)) / columns;
+        var max = items[0].Value;
+        var chipWidth = U(26);
+        var arrowWidth = U(16);
+        for (var i = 0; i < items.Count; i++)
+        {
+            var (pair, count) = items[i];
+            var sep = pair.IndexOf('>');
+            if (sep <= 0 || sep + 1 >= pair.Length) continue;
+            var wrong = pair[..sep];
+            var right = pair[(sep + 1)..];
+            var left = x + i / perColumn * (columnWidth + columnGap);
+            var top = y + i % perColumn * rowHeight;
+            var shade = Shade(count, max);
+            var rank = (i + 1).ToString(CultureInfo.InvariantCulture);
+            Write(g, rank, Bold, left + U(14) - Measure(g, rank, Bold).Width, top + (rowHeight - Measure(g, rank, Bold).Height) / 2, Muted);
+            var wrongChip = new RectangleF(left + U(22), top + U(3), chipWidth, rowHeight - U(8));
+            Fill(g, wrongChip, U(6), shade);
+            var wrongSize = Measure(g, wrong, Small);
+            Write(g, wrong, Small, wrongChip.X + (wrongChip.Width - wrongSize.Width) / 2, wrongChip.Y + (wrongChip.Height - wrongSize.Height) / 2, OnShade(shade));
+            var arrowSize = Measure(g, "→", Small);
+            Write(g, "→", Small, wrongChip.Right + (arrowWidth - arrowSize.Width) / 2, top + (rowHeight - arrowSize.Height) / 2 - U(1), Muted);
+            var rightChip = new RectangleF(wrongChip.Right + arrowWidth, top + U(3), chipWidth, rowHeight - U(8));
+            Fill(g, rightChip, U(6), Empty);
+            var rightSize = Measure(g, right, Small);
+            Write(g, right, Small, rightChip.X + (rightChip.Width - rightSize.Width) / 2, rightChip.Y + (rightChip.Height - rightSize.Height) / 2, Ink);
+            var value = $"{N(count)} 回";
+            var valueWidth = U(56);
+            Write(g, value, Body, left + columnWidth - Measure(g, value, Body).Width, top + (rowHeight - Measure(g, value, Body).Height) / 2 - U(1), Ink);
+            var bar = new RectangleF(rightChip.Right + U(10), top + rowHeight / 2F - U(5), Math.Max(U(10), columnWidth - (rightChip.Right - left) - U(10) - valueWidth - U(8)), U(8));
+            Fill(g, bar, U(4), Empty);
+            Fill(g, bar with { Width = Math.Max(bar.Height, bar.Width * count / max) }, U(4), shade);
+            Tip(new RectangleF(left, top, columnWidth, rowHeight), $"{right} を打とうとして {wrong} を押して打ち直した回数: {N(count)} 回");
         }
         return y + perColumn * rowHeight;
     }

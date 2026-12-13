@@ -197,4 +197,130 @@ public static class KeyCounterTests
         var counter = new KeyCounter(null);
         Assert.Equal(12L, counter.ImportFile(System.Text.Encoding.UTF8.GetBytes("a=5\nb=7\n")).Total);
     }
+
+    [Fact]
+    public static void Analyze_ComputesAverageKpmFromBurstIntervalsOnly()
+    {
+        var counter = new KeyCounter(null);
+        var t = new DateTime(2026, 12, 13, 18, 0, 0);
+        // 5 秒未満では 0
+        for (var i = 0; i < 10; i++)
+        {
+            counter.Count(0, 'a', t);
+            t = t.AddMilliseconds(200);
+        }
+        Assert.Equal(0, counter.Analyze(t.Date).AverageKpm);
+
+        // 10 秒間の離席 (2 秒超の間隔) は速度を下げない
+        t = t.AddSeconds(10);
+        // 200 ms 間隔 (= 300 打/分) でさらに 30 打 (合計 6 秒以上)
+        for (var i = 0; i < 30; i++)
+        {
+            counter.Count(0, 'a', t);
+            t = t.AddMilliseconds(200);
+        }
+        var kpm = counter.Analyze(t.Date).AverageKpm;
+        Assert.InRange(kpm, 295, 305);
+    }
+
+    [Fact]
+    public static void Mistakes_DetectsSingleKeyAndRomajiSyllableCorrections()
+    {
+        var counter = new KeyCounter(null);
+        var t = new DateTime(2026, 12, 13, 18, 0, 0);
+        void Tap(int vk, int ch = 0, int stepMs = 120)
+        {
+            t = t.AddMilliseconds(stepMs);
+            counter.Count(vk, ch, t);
+        }
+
+        // 単発子音ミス: R -> BS -> T (= R>T)
+        Tap(0, 'r');
+        Tap(VirtualKeys.Back);
+        Tap(0, 't');
+        Tap(VirtualKeys.Space);
+
+        // ローマ字母音ミス: K, I -> BS -> K, A (= I>A、I>K に誤検知しない)
+        Tap(0, 'k');
+        Tap(0, 'i');
+        Tap(VirtualKeys.Back);
+        Tap(0, 'k');
+        Tap(0, 'a');
+        Tap(VirtualKeys.Space);
+
+        // ローマ字子音ミス: S, A -> BS -> T, A (= S>T、A>T に誤検知しない)
+        Tap(0, 's');
+        Tap(0, 'a');
+        Tap(VirtualKeys.Back);
+        Tap(0, 't');
+        Tap(0, 'a');
+        Tap(VirtualKeys.Space);
+
+        // 単語途中の単発ミス + Space で確定: A, R -> BS -> T -> Space (= R>T)
+        Tap(0, 'a');
+        Tap(0, 'r');
+        Tap(VirtualKeys.Back);
+        Tap(0, 't');
+        Tap(VirtualKeys.Space);
+
+        // 2 回連続 BackSpace (言葉の書き直し) は無視
+        Tap(0, 't');
+        Tap(0, 'e');
+        Tap(VirtualKeys.Back);
+        Tap(VirtualKeys.Back);
+        Tap(0, 'a');
+        Tap(VirtualKeys.Space);
+
+        // 同じキーの打ち直しは無視
+        Tap(0, 'a');
+        Tap(VirtualKeys.Back);
+        Tap(0, 'a');
+        Tap(VirtualKeys.Space);
+
+        // 2 秒空いた打ち直しは無視
+        Tap(0, 'q');
+        Tap(VirtualKeys.Back, stepMs: 2000);
+        Tap(0, 'w');
+
+        var mistakes = counter.TopMistakes().ToDictionary(p => p.Key, p => p.Value);
+        Assert.Equal(2L, mistakes["R>T"]);
+        Assert.Equal(1L, mistakes["I>A"]);
+        Assert.Equal(1L, mistakes["S>T"]);
+        Assert.Equal(3, mistakes.Count);
+    }
+
+    [Fact]
+    public static void Mistakes_IgnoresDisallowedInputAndRoundTrips()
+    {
+        using var directory = new TempDirectory();
+        var path = directory.File("keycount.json");
+        var counter = new KeyCounter(path);
+        var t = new DateTime(2026, 12, 13, 18, 0, 0);
+        void Press(int vk, bool allowed)
+        {
+            t = t.AddMilliseconds(150);
+            counter.Count(Down(vk), t, allowed);
+            counter.Count(Up(vk), t, allowed);
+        }
+
+        // パスワード欄など allowed=false では記録せず、前後の文脈も切る
+        Press(0x52, true); // R
+        Press(VirtualKeys.Back, false);
+        Press(0x54, true); // T
+        Assert.Empty(counter.TopMistakes());
+
+        // 通常の打ち直しを記録して保存・再読込・リセットを確認
+        Press(VirtualKeys.Space, true);
+        Press(0x52, true); // R
+        Press(VirtualKeys.Back, true);
+        Press(0x54, true); // T
+        counter.Save();
+
+        var loaded = new KeyCounter(path);
+        Assert.Equal("R>T", loaded.TopMistakes()[0].Key);
+        Assert.Equal(1L, loaded.TopMistakes()[0].Value);
+        loaded.Reset();
+        Assert.Empty(loaded.TopMistakes());
+        Assert.Equal(0, loaded.Analyze(t.Date).AverageKpm);
+    }
 }

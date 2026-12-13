@@ -31,6 +31,12 @@ public sealed partial class KeyCounter
         public Dictionary<string, long> Keys { get; set; } = [];
         /// <summary>取り込んだテキストの SHA-256 (取り込んだ順)。同じものを 2 回取り込んで 2 倍にしないため。</summary>
         public List<string> ImportedHashes { get; set; } = [];
+        /// <summary>連続して打っていた時間 (ミリ秒。前の打鍵から 2 秒以内の間隔だけを足す)。</summary>
+        public long ActiveMilliseconds { get; set; }
+        /// <summary>連続して打っていた区間の打鍵数 (平均の打鍵速度を出すため)。</summary>
+        public long ActiveKeystrokes { get; set; }
+        /// <summary>打ち直しのクセ ("R>T" = T を打とうとして R を押し、BackSpace で直した回数)。</summary>
+        public Dictionary<string, long> Mistakes { get; set; } = [];
         /// <summary>前の版が書いた、数えるかどうか・Discord に出すか。設定に移す (<see cref="LegacyMode"/>) ので、読んでも保存しない。</summary>
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public bool? Enabled { get; set; }
@@ -38,10 +44,16 @@ public sealed partial class KeyCounter
         public bool? DiscordPresence { get; set; }
     }
 
+    // 連続打鍵とみなす最大間隔 (ミリ秒) と、平均速度を表示し始める最低の連続打鍵時間
+    private const double BurstGapMs = 2000;
+    private const long MinActiveMsForKpm = 5000;
+
     private readonly string? _path;
     private readonly Lock _lock = new();
     private readonly HashSet<int> _held = [];
     private Data _data = new();
+    private DateTime? _lastKeyAt;
+    private MistakeTracker _mistakes;
     private bool _dirty;
     // keycount.json を読めたか (無い・壊れていたも含む)。読めないあいだは保存しない (0 から数えた打鍵数で上書きしない)
     private bool _loaded;
@@ -59,6 +71,7 @@ public sealed partial class KeyCounter
             data.Days ??= [];
             data.Keys ??= [];
             data.ImportedHashes ??= [];
+            data.Mistakes ??= [];
             if (data.Hours is not { Length: 24 }) data.Hours = new long[24];
             lock (_lock)
             {
@@ -108,7 +121,14 @@ public sealed partial class KeyCounter
                 _held.Remove(e.PhysicalId);
                 return;
             }
-            if (!_held.Add(e.PhysicalId) || !allowed) return;
+            if (!_held.Add(e.PhysicalId)) return;
+            if (!allowed)
+            {
+                // パスワード欄や一時停止を挟んだ前後の打鍵を繋げない
+                _lastKeyAt = null;
+                _mistakes.Reset();
+                return;
+            }
             Add(KeyName(e.Vk), now);
         }
     }
@@ -131,6 +151,18 @@ public sealed partial class KeyCounter
         _data.Days[day] = _data.Days.GetValueOrDefault(day) + 1;
         if (key is not null) _data.Keys[key] = _data.Keys.GetValueOrDefault(key) + 1;
         _data.Hours[now.Hour]++;
+        if (_lastKeyAt is { } prev)
+        {
+            var deltaMs = (now - prev).TotalMilliseconds;
+            if (deltaMs is > 0 and <= BurstGapMs)
+            {
+                _data.ActiveMilliseconds += (long)deltaMs;
+                _data.ActiveKeystrokes++;
+            }
+        }
+        _lastKeyAt = now;
+        if (_mistakes.Observe(key, now) is { } mistake)
+            _data.Mistakes[mistake] = _data.Mistakes.GetValueOrDefault(mistake) + 1;
         _dirty = true;
     }
 
@@ -144,6 +176,12 @@ public sealed partial class KeyCounter
         lock (_lock) return [.. _data.Keys.OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal)];
     }
 
+    /// <summary>多い順の打ち間違いペア ("R>T" = T を打とうとして R を押し、BackSpace で直した回数)。</summary>
+    public List<KeyValuePair<string, long>> TopMistakes()
+    {
+        lock (_lock) return [.. _data.Mistakes.OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal)];
+    }
+
     /// <summary>日の新しい順。</summary>
     public List<KeyValuePair<string, long>> RecentDays()
     {
@@ -153,13 +191,14 @@ public sealed partial class KeyCounter
     public sealed record Analysis(
         int ActiveDays, long DailyAverage, string? BestDay, long BestDayCount, int Streak,
         long Last7Days, long Previous7Days, int PeakHour, long[] Hours,
-        double LeftHandShare, double CorrectionShare, double SpaceShare, double ModifierShare);
+        double LeftHandShare, double CorrectionShare, double SpaceShare, double ModifierShare,
+        double AverageKpm = 0, IReadOnlyList<KeyValuePair<string, long>>? TopMistakes = null);
 
     // 英字・数字をタッチタイピングで打つ手 (左手)
     private static readonly HashSet<string> LeftHandKeys = [.. "QWERTASDFGZXCVB12345".Select(c => c.ToString())];
     private static readonly HashSet<string> RightHandKeys = [.. "YUIOPHJKLNM67890".Select(c => c.ToString()), "-", "^", "\\", "@", "[", ";", ":", "]", ",", ".", "/"];
 
-    /// <summary>打鍵の傾向 (1 日の平均・いちばん打った日・続けて打った日数・先週との比較・よく打つ時間帯・左右の手・打ち直しの割合)。</summary>
+    /// <summary>打鍵の傾向 (1 日の平均・いちばん打った日・続けて打った日数・先週との比較・よく打つ時間帯・左右の手・打ち直しの割合・平均速度・打ち間違いのクセ)。</summary>
     public Analysis Analyze(DateTime today)
     {
         lock (_lock)
@@ -177,13 +216,16 @@ public sealed partial class KeyCounter
             var right = _data.Keys.Where(p => RightHandKeys.Contains(p.Key)).Sum(p => p.Value);
             var hours = (long[])_data.Hours.Clone();
             var peak = hours.Max() > 0 ? Array.IndexOf(hours, hours.Max()) : -1;
+            var averageKpm = _data.ActiveMilliseconds >= MinActiveMsForKpm ? _data.ActiveKeystrokes * 60000.0 / _data.ActiveMilliseconds : 0;
+            List<KeyValuePair<string, long>> topMistakes = [.. _data.Mistakes.OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal).Take(6)];
             return new Analysis(
                 active.Count,
                 active.Count == 0 ? 0 : active.Sum(p => p.Value) / active.Count,
                 best.Key, best.Value, streak,
                 Range(0, 7), Range(7, 14), peak, hours,
                 left + right == 0 ? 0 : (double)left / (left + right),
-                Share("BackSpace", "Delete"), Share("Space"), Share("Shift", "Ctrl", "Alt", "Win"));
+                Share("BackSpace", "Delete"), Share("Space"), Share("Shift", "Ctrl", "Alt", "Win"),
+                averageKpm, topMistakes);
         }
     }
 
@@ -193,6 +235,8 @@ public sealed partial class KeyCounter
         lock (_lock)
         {
             _data = new Data();
+            _lastKeyAt = null;
+            _mistakes.Reset();
             _dirty = true;
         }
     }
@@ -458,4 +502,121 @@ public sealed partial class KeyCounter
         0x6F => "Num/",
         _ => $"VK{vk:X2}",
     };
+
+    /// <summary>
+    /// BackSpace 1 回で直前の英字・1 かな (2 打鍵のローマ字) を打ち直した組み合わせを追跡する。
+    /// 単発の打ち間違い (R → BS → T = R&gt;T)、ローマ字の母音ミス (KI → BS → KA = I&gt;A)、子音ミス (SA → BS → TA = S&gt;T) を区別し、
+    /// 2 回以上の連続 BackSpace (言葉の書き直し) は除外する。メモリ上に直近 2 文字分しか持たない。
+    /// </summary>
+    private struct MistakeTracker
+    {
+        private const double MaxGapMs = 1500;
+        private enum Phase { Normal, AfterBackSpace, WaitingAfterPrefix, WaitingTentative, Suppressed }
+
+        private Phase _phase;
+        private char? _prev2;
+        private char? _prev1;
+        private DateTime _lastAt;
+        private char? _deleted2;
+        private char _deleted1;
+        private char _tentative;
+
+        public void Reset()
+        {
+            _phase = Phase.Normal;
+            _prev2 = null;
+            _prev1 = null;
+            _deleted2 = null;
+            _deleted1 = '\0';
+            _tentative = '\0';
+        }
+
+        public string? Observe(string? key, DateTime now)
+        {
+            var withinGap = _lastAt != default && (now - _lastAt).TotalMilliseconds is >= 0 and <= MaxGapMs;
+            if (key == "BackSpace") return ObserveBackSpace(now, withinGap);
+            if (key is { Length: 1 } && char.IsAsciiLetterUpper(key[0])) return ObserveLetter(key[0], now, withinGap);
+            var flushed = _phase == Phase.WaitingTentative ? Pair(_deleted1, _tentative) : null;
+            Reset();
+            return flushed;
+        }
+
+        private string? ObserveBackSpace(DateTime now, bool withinGap)
+        {
+            if (_phase is Phase.AfterBackSpace or Phase.Suppressed)
+            {
+                _phase = Phase.Suppressed;
+                _prev2 = null;
+                _prev1 = null;
+                _lastAt = now;
+                return null;
+            }
+            if (_phase == Phase.Normal && withinGap && _prev1 is { } last)
+            {
+                _deleted2 = _prev2;
+                _deleted1 = last;
+                _phase = Phase.AfterBackSpace;
+                _prev2 = null;
+                _prev1 = null;
+                _lastAt = now;
+                return null;
+            }
+            Reset();
+            _phase = Phase.Suppressed;
+            _lastAt = now;
+            return null;
+        }
+
+        private string? ObserveLetter(char c, DateTime now, bool withinGap)
+        {
+            string? mistake = null;
+            switch (_phase)
+            {
+                case Phase.AfterBackSpace when withinGap:
+                    mistake = HandleFirstReplacement(c);
+                    break;
+                case Phase.WaitingAfterPrefix when withinGap:
+                    if (c != _deleted1) mistake = Pair(_deleted1, c);
+                    _phase = Phase.Normal;
+                    break;
+                case Phase.WaitingTentative:
+                    mistake = withinGap && c == _deleted1 && _deleted2 is { } p2
+                        ? Pair(p2, _tentative)
+                        : Pair(_deleted1, _tentative);
+                    _phase = Phase.Normal;
+                    break;
+                default:
+                    _phase = Phase.Normal;
+                    break;
+            }
+            _prev2 = withinGap ? _prev1 : null;
+            _prev1 = c;
+            _lastAt = now;
+            return mistake;
+        }
+
+        private string? HandleFirstReplacement(char c)
+        {
+            if (c == _deleted1)
+            {
+                _phase = Phase.Normal;
+                return null;
+            }
+            if (_deleted2 is { } p2)
+            {
+                if (c == p2)
+                {
+                    _phase = Phase.WaitingAfterPrefix;
+                    return null;
+                }
+                _tentative = c;
+                _phase = Phase.WaitingTentative;
+                return null;
+            }
+            _phase = Phase.Normal;
+            return Pair(_deleted1, c);
+        }
+
+        private static string Pair(char wrong, char right) => $"{wrong}>{right}";
+    }
 }
