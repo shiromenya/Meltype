@@ -36,10 +36,13 @@ public struct FieldPolicy: Sendable, Equatable {
 
     public let traits: [String]
     public let startsOnSymbols: Bool
+    /// URL・ASCII 指定欄のように、受け持ちは維持したまま初期状態を英数 (QWERTY) にする入力欄か。
+    public let startsInAlphanumeric: Bool
 
-    public init(traits: [String], startsOnSymbols: Bool) {
+    public init(traits: [String], startsOnSymbols: Bool, startsInAlphanumeric: Bool = false) {
         self.traits = traits
         self.startsOnSymbols = startsOnSymbols
+        self.startsInAlphanumeric = startsInAlphanumeric
     }
 
     public var isPassword: Bool { traits.contains(Self.passwordTrait) }
@@ -70,6 +73,7 @@ public struct FieldPolicy: Sendable, Equatable {
         default:
             isNumeric = false
         }
-        return FieldPolicy(traits: traits, startsOnSymbols: isNumeric)
+        let startsInAlphanumeric = keyboardKind == .url || keyboardKind == .asciiCapable
+        return FieldPolicy(traits: traits, startsOnSymbols: isNumeric, startsInAlphanumeric: startsInAlphanumeric)
     }
 }

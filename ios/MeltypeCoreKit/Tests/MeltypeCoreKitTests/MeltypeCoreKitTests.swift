@@ -93,6 +93,34 @@ struct MeltypeCoreKitTests {
         let normal = FieldPolicy.evaluate(isSecureTextEntry: false, keyboardKind: .standard)
         #expect(normal.traits.isEmpty)
         #expect(!normal.isPassthrough)
+        #expect(!normal.startsInAlphanumeric)
+
+        let url = FieldPolicy.evaluate(isSecureTextEntry: false, keyboardKind: .url)
+        #expect(url.traits.isEmpty)
+        #expect(!url.isPassthrough)
+        #expect(url.startsInAlphanumeric)
+
+        let ascii = FieldPolicy.evaluate(isSecureTextEntry: false, keyboardKind: .asciiCapable)
+        #expect(!ascii.isPassthrough)
+        #expect(ascii.startsInAlphanumeric)
+
+        let webSearch = FieldPolicy.evaluate(isSecureTextEntry: false, keyboardKind: .webSearch)
+        #expect(!webSearch.startsInAlphanumeric)
+    }
+
+    @Test("ImeEventFactory builds AlphanumericModeSelected and CoreInputAdapter preserves up to 256 before chars")
+    @MainActor
+    func alphanumericEventAndExtendedBeforeContext() throws {
+        let json = ImeEventFactory.alphanumericModeSelected(field: nil)
+        let data = try #require(json.data(using: .utf8))
+        let obj = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(obj["type"] as? String == "AlphanumericModeSelected")
+
+        let proxy = MockTextProxy()
+        proxy.before = String(repeating: "a", count: 300)
+        let adapter = CoreInputAdapter()
+        let facts = adapter.fieldFacts(from: proxy)
+        #expect(facts.before?.count == 256)
     }
 
     @Test("KeyLayouts defines Romaji, QWERTY, and two symbol pages with punctuation")

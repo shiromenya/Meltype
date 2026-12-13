@@ -31,7 +31,8 @@ public struct CandidateChoice: Sendable, Equatable, Identifiable {
 /// Core の応答 (ImeOutput) を UITextDocumentProxy に反映するアダプタ。
 @MainActor
 public final class CoreInputAdapter {
-    private static let beforeMaxLength = 64
+    // 変換中はキャッシュされて XPC を再実行しないため、英文脈・複数行ブロック判定に十分な長さを読む
+    private static let beforeMaxLength = 256
     private static let afterMaxLength = 64
     private static let snapshotBeforeLength = 32
     private static let snapshotAfterLength = 16

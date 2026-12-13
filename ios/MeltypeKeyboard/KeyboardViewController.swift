@@ -69,6 +69,7 @@ final class KeyboardPresentationModel: ObservableObject {
     @Published var originLetterLayout: LayoutId = .romaji
     @Published var shiftMode: ShiftMode = .off
     @Published var showingEmoji: Bool = false
+    @Published var showingExpandedCandidates: Bool = false
     @Published var needsGlobeKey: Bool = true
     @Published var showDismissKey: Bool = false
     @Published var coreError: Bool = false
@@ -167,16 +168,27 @@ final class KeyboardPresentationModel: ObservableObject {
         } else if newPolicy.isPassthrough {
             if currentLayout != .qwerty { currentLayout = .qwerty }
             originLetterLayout = .qwerty
+        } else if entered && newPolicy.startsInAlphanumeric {
+            if currentLayout != .qwerty { currentLayout = .qwerty }
+            originLetterLayout = .qwerty
         } else if entered && (currentLayout == .symbols || currentLayout == .symbols2) {
             currentLayout = originLetterLayout
         }
 
-        guard let session else { return }
+        guard let session else {
+            applyAutoCapitalizationIfNeeded()
+            return
+        }
         let facts = currentFacts()
         let event = entered
             ? ImeEventFactory.focusEntered(field: facts)
             : ImeEventFactory.caretMoved(field: facts)
         sendToCore(session: session, eventJSON: event)
+        if entered && newPolicy.startsInAlphanumeric && !newPolicy.isPassthrough && adapter.isJapanese {
+            let alphaEvent = ImeEventFactory.alphanumericModeSelected(field: currentFacts())
+            sendToCore(session: session, eventJSON: alphaEvent)
+        }
+        applyAutoCapitalizationIfNeeded()
     }
 
     func handleDisappear() {
@@ -185,6 +197,8 @@ final class KeyboardPresentationModel: ObservableObject {
             _ = session.handle(eventJSON: event)
         }
         showingEmoji = false
+        showingExpandedCandidates = false
+        feedbackGenerator = nil
         adapter.clear()
         candidateBar.candidates = []
         candidateBar.selectedIndex = nil
@@ -192,6 +206,7 @@ final class KeyboardPresentationModel: ObservableObject {
 
     func handleMemoryWarning() {
         feedbackGenerator = nil
+        KeyCapUIView.clearSymbolCache()
     }
 
     func performAction(_ action: KeyAction) {
@@ -217,6 +232,7 @@ final class KeyboardPresentationModel: ObservableObject {
             currentLayout = originLetterLayout
 
         case .emoji:
+            showingExpandedCandidates = false
             showingEmoji.toggle()
 
         case .shift:
@@ -247,6 +263,7 @@ final class KeyboardPresentationModel: ObservableObject {
 
     func selectCandidate(_ choice: CandidateChoice) {
         triggerHapticIfEnabled()
+        showingExpandedCandidates = false
         guard let session else { return }
         let event = ImeEventFactory.candidateClicked(index: choice.nativeIndex, field: currentFacts())
         sendToCore(session: session, eventJSON: event)
@@ -333,6 +350,7 @@ final class KeyboardPresentationModel: ObservableObject {
         }
         proxyWrapper?.insertText(" ")
         adapter.recordOwnEdit(from: proxyWrapper)
+        applyAutoCapitalizationIfNeeded()
     }
 
     /// 未確定がなくてもまず Core に vkBack を送り (直前確定の取り消し等)、consumed == false のときだけ直接削除する。
@@ -356,6 +374,7 @@ final class KeyboardPresentationModel: ObservableObject {
         }
         proxyWrapper?.insertText("\n")
         adapter.recordOwnEdit(from: proxyWrapper)
+        applyAutoCapitalizationIfNeeded()
     }
 
     private func commitPendingCompositionIfNeeded() {
@@ -380,6 +399,9 @@ final class KeyboardPresentationModel: ObservableObject {
             let consumed = try adapter.apply(json: reply, to: proxyWrapper)
             if candidateBar.candidates != adapter.candidates {
                 candidateBar.candidates = adapter.candidates
+                if adapter.candidates.isEmpty && showingExpandedCandidates {
+                    showingExpandedCandidates = false
+                }
             }
             if candidateBar.selectedIndex != adapter.selectedCandidateIndex {
                 candidateBar.selectedIndex = adapter.selectedCandidateIndex
@@ -414,6 +436,8 @@ final class KeyboardPresentationModel: ObservableObject {
     }
 
     private func triggerHapticIfEnabled() {
+        // フルアクセス不要で iOS の消音スイッチ・キーボードクリック音設定に自動連動する純正クリック音
+        UIDevice.current.playInputClick()
         guard cachedHasFullAccess, cachedHapticsEnabled else { return }
         let generator = feedbackGenerator ?? {
             let created = UIImpactFeedbackGenerator(style: .light)
@@ -422,6 +446,40 @@ final class KeyboardPresentationModel: ObservableObject {
         }()
         generator.impactOccurred()
         generator.prepare()
+    }
+
+    /// QWERTY 英語入力中、アプリの autocapitalizationType に合わせて文頭等を自動で 1 文字大文字にする。
+    private func applyAutoCapitalizationIfNeeded() {
+        guard currentLayout == .qwerty,
+              !adapter.isComposing,
+              shiftMode == .off,
+              !fieldPolicy.isPassword,
+              !fieldPolicy.startsInAlphanumeric,
+              !fieldPolicy.traits.contains(FieldPolicy.emailTrait),
+              let proxy = hostController?.textDocumentProxy else { return }
+        let capType = proxy.autocapitalizationType ?? .none
+        guard capType != .none else { return }
+        let before = proxy.documentContextBeforeInput ?? ""
+        let shouldCapitalize: Bool
+        switch capType {
+        case .allCharacters:
+            shouldCapitalize = true
+        case .words:
+            shouldCapitalize = before.isEmpty || before.last?.isWhitespace == true || before.last?.isNewline == true
+        case .sentences:
+            if before.isEmpty || before.last?.isNewline == true {
+                shouldCapitalize = true
+            } else {
+                let trimmed = before.trimmingCharacters(in: .whitespaces)
+                shouldCapitalize = trimmed.count < before.count
+                    && (trimmed.hasSuffix(".") || trimmed.hasSuffix("!") || trimmed.hasSuffix("?"))
+            }
+        default:
+            shouldCapitalize = false
+        }
+        if shouldCapitalize {
+            shiftMode = .oneShot
+        }
     }
 
     private func loadRecentEmojis() {
@@ -657,7 +715,12 @@ struct KeyboardRootView: View {
                     CandidateBarView(
                         state: candidateBar,
                         isPadStyle: isPad,
-                        onSelect: { model.selectCandidate($0) }
+                        isExpanded: model.showingExpandedCandidates,
+                        onSelect: { model.selectCandidate($0) },
+                        onToggleExpand: {
+                            model.showingEmoji = false
+                            model.showingExpandedCandidates.toggle()
+                        }
                     )
 
                     if model.showingEmoji {
@@ -666,6 +729,13 @@ struct KeyboardRootView: View {
                             onSelectEmoji: { model.insertEmoji($0) },
                             onClose: { model.performAction(.emoji) },
                             onDelete: { model.performAction(.delete) }
+                        )
+                    } else if model.showingExpandedCandidates {
+                        ExpandedCandidatesPanel(
+                            state: candidateBar,
+                            isPadStyle: isPad,
+                            onSelect: { model.selectCandidate($0) },
+                            onClose: { model.showingExpandedCandidates = false }
                         )
                     } else {
                         FastKeyGridRepresentable(
@@ -698,63 +768,142 @@ struct KeyboardRootView: View {
 private struct CandidateBarView: View {
     @ObservedObject var state: CandidateBarState
     let isPadStyle: Bool
+    let isExpanded: Bool
     let onSelect: (CandidateChoice) -> Void
+    let onToggleExpand: () -> Void
 
     var body: some View {
-        ScrollViewReader { scrollProxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: isPadStyle ? 4 : 6) {
-                    if state.candidates.isEmpty {
-                        let base = state.isJapaneseMode ? "あ" : "A"
-                        let title = state.mozcDiagnostic.map { "\(base)  Meltype (\($0))" } ?? "\(base)  Meltype"
-                        Text(title)
-                            .font(.system(size: isPadStyle ? 13 : 12, weight: .regular))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                    } else {
-                        ForEach(Array(state.candidates.enumerated()), id: \.element.id) { idx, choice in
-                            Button {
-                                onSelect(choice)
-                            } label: {
-                                Text(choice.label)
-                                    .font(.system(size: isPadStyle ? 18 : 16, weight: idx == state.selectedIndex ? .medium : .regular))
-                                    .foregroundStyle(.primary)
-                                    .padding(.horizontal, isPadStyle ? 14 : 11)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .fill(idx == state.selectedIndex ? KeyCapColors.regularBackground : Color.clear)
-                                            .shadow(
-                                                color: idx == state.selectedIndex ? KeyCapColors.keyShadow : Color.clear,
-                                                radius: 0,
-                                                x: 0,
-                                                y: 1
-                                            )
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                            .id(choice.id)
+        HStack(spacing: 2) {
+            ScrollViewReader { scrollProxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: isPadStyle ? 4 : 6) {
+                        if state.candidates.isEmpty {
+                            let base = state.isJapaneseMode ? "あ" : "A"
+                            let title = state.mozcDiagnostic.map { "\(base)  Meltype (\($0))" } ?? "\(base)  Meltype"
+                            Text(title)
+                                .font(.system(size: isPadStyle ? 13 : 12, weight: .regular))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                        } else {
+                            ForEach(Array(state.candidates.enumerated()), id: \.element.id) { idx, choice in
+                                Button {
+                                    onSelect(choice)
+                                } label: {
+                                    Text(choice.label)
+                                        .font(.system(size: isPadStyle ? 18 : 16, weight: idx == state.selectedIndex ? .medium : .regular))
+                                        .foregroundStyle(.primary)
+                                        .padding(.horizontal, isPadStyle ? 14 : 11)
+                                        .padding(.vertical, 6)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                .fill(idx == state.selectedIndex ? KeyCapColors.regularBackground : Color.clear)
+                                                .shadow(
+                                                    color: idx == state.selectedIndex ? KeyCapColors.keyShadow : Color.clear,
+                                                    radius: 0,
+                                                    x: 0,
+                                                    y: 1
+                                                )
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .id(choice.id)
 
-                            if idx + 1 < state.candidates.count {
-                                Rectangle()
-                                    .fill(Color.secondary.opacity(0.22))
-                                    .frame(width: 1, height: 18)
+                                if idx + 1 < state.candidates.count {
+                                    Rectangle()
+                                        .fill(Color.secondary.opacity(0.22))
+                                        .frame(width: 1, height: 18)
+                                }
                             }
                         }
                     }
+                    .padding(.horizontal, 6)
                 }
-                .padding(.horizontal, 6)
+                .onChange(of: state.selectedIndex) { newIdx in
+                    guard let newIdx, newIdx >= 0, newIdx < state.candidates.count else { return }
+                    let targetId = state.candidates[newIdx].id
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        scrollProxy.scrollTo(targetId, anchor: .center)
+                    }
+                }
+                .onChange(of: state.candidates.first?.label) { _ in
+                    guard let firstId = state.candidates.first?.id,
+                          state.selectedIndex == nil || state.selectedIndex == 0 else { return }
+                    scrollProxy.scrollTo(firstId, anchor: .leading)
+                }
             }
-            .onChange(of: state.selectedIndex) { newIdx in
-                guard let newIdx, newIdx >= 0, newIdx < state.candidates.count else { return }
-                let targetId = state.candidates[newIdx].id
-                withAnimation(.easeOut(duration: 0.12)) {
-                    scrollProxy.scrollTo(targetId, anchor: .center)
+
+            if state.candidates.count > 3 || isExpanded {
+                Button(action: onToggleExpand) {
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: isPadStyle ? 15 : 13, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: isPadStyle ? 36 : 32, height: isPadStyle ? 36 : 32)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isExpanded ? "候補一覧を閉じる" : "すべての候補を表示")
             }
         }
         .frame(height: isPadStyle ? 46 : 40)
+    }
+}
+
+/// 候補が多いときに盤面エリアへ複数行グリッドで全候補を展開するパネル。
+private struct ExpandedCandidatesPanel: View {
+    @ObservedObject var state: CandidateBarState
+    let isPadStyle: Bool
+    let onSelect: (CandidateChoice) -> Void
+    let onClose: () -> Void
+
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: isPadStyle ? 96 : 78), spacing: 6)]
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 6) {
+                    ForEach(Array(state.candidates.enumerated()), id: \.element.id) { idx, choice in
+                        Button {
+                            onSelect(choice)
+                        } label: {
+                            Text(choice.label)
+                                .font(.system(size: isPadStyle ? 18 : 16, weight: idx == state.selectedIndex ? .semibold : .regular))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                                .frame(maxWidth: .infinity)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 9)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(idx == state.selectedIndex ? KeyCapColors.regularBackground : KeyCapColors.specialBackground)
+                                        .shadow(color: KeyCapColors.keyShadow, radius: 0, x: 0, y: 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 4)
+            }
+
+            HStack {
+                Spacer()
+                Button("キーボードに戻る", action: onClose)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(KeyCapColors.specialBackground)
+                            .shadow(color: KeyCapColors.keyShadow, radius: 0, x: 0, y: 1)
+                    )
+                    .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 4)
+        }
     }
 }
 
@@ -858,6 +1007,23 @@ private final class KeyCapUIView: UIView {
         case center
         case bottomLeading
         case bottomTrailing
+    }
+
+    private static var symbolCache: [String: UIImage] = [:]
+
+    static func clearSymbolCache() {
+        symbolCache.removeAll(keepingCapacity: false)
+    }
+
+    private static func cachedSymbol(named name: String, pointSize: CGFloat) -> UIImage? {
+        let cacheKey = "\(name)_\(Int(pointSize))"
+        if let cached = symbolCache[cacheKey] {
+            return cached
+        }
+        let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
+        guard let image = UIImage(systemName: name, withConfiguration: config) else { return nil }
+        symbolCache[cacheKey] = image
+        return image
     }
 
     private let mainLabelView = UILabel()
@@ -1111,6 +1277,16 @@ private final class KeyCapUIView: UIView {
         }
     }
 
+    var popupLabel: String? {
+        switch key.action {
+        case .romaji, .text:
+            let text = displayLabel
+            return text.count == 1 && text != "\t" ? text : nil
+        default:
+            return nil
+        }
+    }
+
     private var displayLabel: String {
         switch key.action {
         case .romaji, .text:
@@ -1185,8 +1361,7 @@ private final class KeyCapUIView: UIView {
             iconView.isHidden = false
             mainLabelView.isHidden = true
             let pointSize: CGFloat = isPadStyle ? 20 : 17
-            let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
-            iconView.image = UIImage(systemName: symbol, withConfiguration: config)
+            iconView.image = Self.cachedSymbol(named: symbol, pointSize: pointSize)
             iconView.tintColor = fg
         } else {
             iconView.isHidden = true
@@ -1242,8 +1417,71 @@ private final class KeyCapUIView: UIView {
     }
 }
 
-/// マルチタッチ同時打鍵・即時ハイライト・Space ジェスチャ・Delete リピートを 1 つの UIView で直接処理する高速キー盤面。
-private final class FastKeyGridUIView: UIView {
+/// iPhone コンパクト盤面で押下中の文字キーを親指の上に拡大表示する軽量ポップアップ。
+private final class KeyPopupUIView: UIView {
+    private let labelView = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isHidden = true
+        layer.cornerRadius = 10
+        layer.cornerCurve = .continuous
+        layer.borderWidth = 0.5
+        layer.shadowRadius = 4
+        layer.shadowOffset = CGSize(width: 0, height: 2)
+        layer.shadowOpacity = 0.25
+
+        labelView.font = .systemFont(ofSize: 30, weight: .regular)
+        labelView.textAlignment = .center
+        addSubview(labelView)
+        updateColors()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func show(text: String, above keyFrame: CGRect, in containerBounds: CGRect) {
+        labelView.text = text
+        let width = max(keyFrame.width + 14, 44)
+        let height: CGFloat = 50
+        let x = max(2, min(containerBounds.width - width - 2, keyFrame.midX - width / 2))
+        // 上段キーでもキーボード上端 (候補バーの高さ分) で切れないようにクランプする
+        let y = max(-38, keyFrame.minY - height - 4)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        frame = CGRect(x: x, y: y, width: width, height: height)
+        labelView.frame = bounds
+        updateColors()
+        isHidden = false
+        CATransaction.commit()
+    }
+
+    func hide() {
+        guard !isHidden else { return }
+        isHidden = true
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            updateColors()
+        }
+    }
+
+    private func updateColors() {
+        backgroundColor = KeyCapUIColors.regularBackground.resolvedColor(with: traitCollection)
+        labelView.textColor = .label
+        layer.borderColor = KeyCapUIColors.keyBorder.resolvedColor(with: traitCollection).cgColor
+        layer.shadowColor = UIColor.black.cgColor
+    }
+}
+
+/// マルチタッチ同時打鍵・即時ハイライト・スライド追従・Space ジェスチャ・Delete 加速リピートを 1 つの UIView で直接処理する高速キー盤面。
+private final class FastKeyGridUIView: UIView, UIInputViewAudioFeedback {
+    var enableInputClicksWhenVisible: Bool { true }
     private struct LayoutStructureSignature: Equatable {
         let isPadStyle: Bool
         let rowKeyIds: [[String]]
@@ -1260,14 +1498,15 @@ private final class FastKeyGridUIView: UIView {
 
     @MainActor
     private final class ActiveTouch {
-        let keyIndex: Int
-        let startPoint: CGPoint
+        var keyIndex: Int
+        var startPoint: CGPoint
         var isFlickingDown: Bool = false
         var isEnded: Bool = false
         var spaceTracker: SpaceGestureTracker?
         var spaceLongPressTimer: Timer?
         var deleteDelayTimer: Timer?
         var deleteRepeatTimer: Timer?
+        var deleteRepeatCount: Int = 0
 
         init(keyIndex: Int, startPoint: CGPoint) {
             self.keyIndex = keyIndex
@@ -1294,14 +1533,17 @@ private final class FastKeyGridUIView: UIView {
     private var rowEntries: [RowLayoutEntry] = []
     private var keyViews: [KeyCapUIView] = []
     private var activeTouches: [ObjectIdentifier: ActiveTouch] = [:]
+    private let popupView = KeyPopupUIView()
 
     private static let flickThreshold: CGFloat = 18
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
+        clipsToBounds = false
         isMultipleTouchEnabled = true
         isExclusiveTouch = false
+        addSubview(popupView)
     }
 
     @available(*, unavailable)
@@ -1366,6 +1608,7 @@ private final class FastKeyGridUIView: UIView {
                 keyIndices: indices
             ))
         }
+        bringSubviewToFront(popupView)
         setNeedsLayout()
     }
 
@@ -1418,6 +1661,7 @@ private final class FastKeyGridUIView: UIView {
 
             let cap = keyViews[idx]
             cap.setHighlighted(true, delayedRelease: false)
+            showPopupIfNeeded(for: cap)
 
             switch cap.key.action {
             case .delete:
@@ -1470,6 +1714,20 @@ private final class FastKeyGridUIView: UIView {
                         active.isFlickingDown = flick
                         cap.setFlickingDown(flick)
                     }
+                } else if Self.isSlideTrackable(cap.key.action),
+                          let nextIdx = keyIndex(at: pt),
+                          nextIdx != active.keyIndex,
+                          Self.isSlideTrackable(keyViews[nextIdx].key.action) {
+                    let prevIdx = active.keyIndex
+                    active.keyIndex = nextIdx
+                    active.startPoint = pt
+                    let hasOtherTouchOnPrev = activeTouches.values.contains { $0 !== active && $0.keyIndex == prevIdx }
+                    if !hasOtherTouchOnPrev {
+                        keyViews[prevIdx].setHighlighted(false, delayedRelease: false)
+                    }
+                    let nextCap = keyViews[nextIdx]
+                    nextCap.setHighlighted(true, delayedRelease: false)
+                    showPopupIfNeeded(for: nextCap)
                 }
             }
         }
@@ -1542,6 +1800,10 @@ private final class FastKeyGridUIView: UIView {
             }
         }
 
+        if activeTouches.isEmpty {
+            popupView.hide()
+        }
+
         for callback in callbacks {
             switch callback {
             case .action(let action):
@@ -1570,6 +1832,9 @@ private final class FastKeyGridUIView: UIView {
                 cap.setHighlighted(false, delayedRelease: false)
             }
         }
+        if activeTouches.isEmpty {
+            popupView.hide()
+        }
     }
 
     private func scheduleDeleteRepeat(for active: ActiveTouch) {
@@ -1577,25 +1842,36 @@ private final class FastKeyGridUIView: UIView {
             MainActor.assumeIsolated {
                 guard let self, let active, !active.isEnded else { return }
                 active.deleteDelayTimer = nil
+                active.deleteRepeatCount = 0
                 self.onAction?(.delete)
-                let repeatTimer = Timer(timeInterval: 0.075, repeats: true) { [weak self, weak active] timer in
-                    let shouldStop = MainActor.assumeIsolated { () -> Bool in
-                        guard let self, let active, !active.isEnded else {
-                            return true
-                        }
-                        self.onAction?(.delete)
-                        return false
-                    }
-                    if shouldStop {
-                        timer.invalidate()
-                    }
-                }
-                active.deleteRepeatTimer = repeatTimer
-                RunLoop.main.add(repeatTimer, forMode: .common)
+                self.startDeleteRepeatTimer(for: active, interval: 0.075, accelerateAfter: 20)
             }
         }
         active.deleteDelayTimer = delayTimer
         RunLoop.main.add(delayTimer, forMode: .common)
+    }
+
+    private func startDeleteRepeatTimer(for active: ActiveTouch, interval: TimeInterval, accelerateAfter: Int?) {
+        active.deleteRepeatTimer?.invalidate()
+        let repeatTimer = Timer(timeInterval: interval, repeats: true) { [weak self, weak active] timer in
+            let shouldStop = MainActor.assumeIsolated { () -> Bool in
+                guard let self, let active, !active.isEnded else {
+                    return true
+                }
+                self.onAction?(.delete)
+                active.deleteRepeatCount += 1
+                if let threshold = accelerateAfter, active.deleteRepeatCount >= threshold {
+                    self.startDeleteRepeatTimer(for: active, interval: 0.035, accelerateAfter: nil)
+                    return true
+                }
+                return false
+            }
+            if shouldStop {
+                timer.invalidate()
+            }
+        }
+        active.deleteRepeatTimer = repeatTimer
+        RunLoop.main.add(repeatTimer, forMode: .common)
     }
 
     private func cancelAllTouches() {
@@ -1605,8 +1881,26 @@ private final class FastKeyGridUIView: UIView {
             active.spaceTracker?.cancel()
         }
         activeTouches.removeAll()
+        popupView.hide()
         for cap in keyViews {
             cap.cancelHighlightImmediately()
+        }
+    }
+
+    private func showPopupIfNeeded(for cap: KeyCapUIView) {
+        guard !isPadStyle, let text = cap.popupLabel else {
+            popupView.hide()
+            return
+        }
+        popupView.show(text: text, above: cap.frame, in: bounds)
+    }
+
+    private static func isSlideTrackable(_ action: KeyAction) -> Bool {
+        switch action {
+        case .romaji, .text:
+            return action != .text("\t")
+        default:
+            return false
         }
     }
 
