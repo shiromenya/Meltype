@@ -15,16 +15,20 @@ namespace Meltype.Dictionary;
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1711:Identifiers should not have incorrect suffix", Justification = "日本語入力の辞書を表す既存の公開名。コレクション型を表すものではない。")]
 internal sealed class TranslationDictionary
 {
+    // 英訳候補・意味を最初に引くまで読み込まない (起動時の時間とメモリを抑える)。
+    private static readonly Lazy<TranslationDictionary> Shared =
+        new(() => new TranslationDictionary(new Lazy<Libraries.Lexicon.PackedLines>(() => Libraries.Lexicon.PackedLines.FromText(Libraries.Lexicon.DictionarySource.ReadEmbedded("translations.txt")))));
+
     // 書き方 [TAB] 品詞 [TAB] 英訳,英訳…
-    private readonly Libraries.Lexicon.PackedLines _lines;
+    private readonly Lazy<Libraries.Lexicon.PackedLines> _lines;
 
-    private TranslationDictionary(Libraries.Lexicon.PackedLines lines) => _lines = lines;
+    private TranslationDictionary(Lazy<Libraries.Lexicon.PackedLines> lines) => _lines = lines;
 
-    public int Count => _lines.Count;
+    public int Count => _lines.Value.Count;
 
-    public static TranslationDictionary Load() => Parse(Libraries.Lexicon.DictionarySource.ReadEmbedded("translations.txt"));
+    public static TranslationDictionary Load() => Shared.Value;
 
-    public static TranslationDictionary Parse(string text) => new(Libraries.Lexicon.PackedLines.FromText(text));
+    public static TranslationDictionary Parse(string text) => new(new Lazy<Libraries.Lexicon.PackedLines>(Libraries.Lexicon.PackedLines.FromText(text)));
 
     // 語の後ろに付いていてよい、助詞・「だ」など (複雑|な、会議|に、食べる|の)。これ以外が続くなら (食べ|ます) 英訳は出さない。
     private static readonly HashSet<string> Endings =
@@ -37,12 +41,13 @@ internal sealed class TranslationDictionary
     /// </summary>
     public IReadOnlyList<string> Lookup(string text, string reading)
     {
+        var lines = _lines.Value;
         foreach (var key in new[] { text, reading })
         {
             var minLength = Math.Max(1, key.Length - MaxEndingLength);
-            for (var length = Math.Min(_lines.MaxKeyLength, key.Length); length >= minLength; length--)
+            for (var length = Math.Min(lines.MaxKeyLength, key.Length); length >= minLength; length--)
             {
-                var (first, count) = _lines.Find(key.AsSpan(0, length));
+                var (first, count) = lines.Find(key.AsSpan(0, length));
                 if (count == 0) continue;
                 var ending = key[length..];
                 if (!Endings.Contains(ending)) break;
@@ -60,8 +65,8 @@ internal sealed class TranslationDictionary
                     var suffix = ending == "な" || (ending == "に" && kind is "adv" or "na") ? "" : ending;
                     for (var k = first; k < first + count; k++)
                     {
-                        if (!_lines.Field(k, 1).SequenceEqual(kind)) continue;
-                        var translations = _lines.Field(k, 2);
+                        if (!lines.Field(k, 1).SequenceEqual(kind)) continue;
+                        var translations = lines.Field(k, 2);
                         foreach (var range in translations.Split(','))
                         {
                             var translation = translations[range];
@@ -88,14 +93,15 @@ internal sealed class TranslationDictionary
         var minLength = text.Length;
         while (minLength > 0 && !KanaChars.IsKanjiOrKatakana(text[minLength - 1])) minLength--;
         if (minLength == 0) return null;
-        for (var length = Math.Min(_lines.MaxKeyLength, text.Length); length >= minLength; length--)
+        var lines = _lines.Value;
+        for (var length = Math.Min(lines.MaxKeyLength, text.Length); length >= minLength; length--)
         {
-            var (first, count) = _lines.Find(text.AsSpan(0, length));
+            var (first, count) = lines.Find(text.AsSpan(0, length));
             if (count == 0) continue;
             var words = new List<string>();
             for (var k = first; k < first + count && words.Count < 4; k++)
             {
-                var translations = _lines.Field(k, 2);
+                var translations = lines.Field(k, 2);
                 foreach (var range in translations.Split(','))
                 {
                     var translation = translations[range];
