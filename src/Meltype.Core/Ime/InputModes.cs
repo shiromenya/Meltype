@@ -28,8 +28,10 @@ internal static class InputModes
     internal static void EnterField(ImeSessionState state, ImeEnv env, bool switches, string? before)
     {
         state.FreshFocus = true;
-        if (switches && !ImeSession.IsComposing(state) && LearnedMode(env, state.Field) is { } learned && learned != ShowsJapanese(state, before, env.App))
-            Switch(state, env, learned, before, toggle: false);
+        if (!switches || ImeSession.IsComposing(state)) return;
+        var desired = LearnedMode(env, state.Field) ?? (ImeFields.FuriganaMode(state.Field) is not null ? true : (bool?)null);
+        if (desired is { } japanese && japanese != ShowsJapanese(state, before, env.App))
+            Switch(state, env, japanese, before, toggle: false);
     }
 
     /// <summary>

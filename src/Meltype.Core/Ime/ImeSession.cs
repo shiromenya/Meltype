@@ -386,6 +386,7 @@ internal static class ImeSession
         {
             ReadingOf = env.Parts.ReadingOf,
             PrivateField = ImeFields.ForbidsLearning(state.Field),
+            InitialMode = ImeFields.FuriganaMode(state.Field),
             ClassifyDirect = env.Parts.ClassifyDirect is { } classify ? (letters, final) => classify(letters, final, settings) : null,
             NowMs = env.NowMs,
             Selection = state.Field?.Selection,

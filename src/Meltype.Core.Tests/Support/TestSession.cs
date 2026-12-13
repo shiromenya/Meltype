@@ -68,6 +68,9 @@ internal sealed class TestSession : IImeEnvironment
     /// <summary>入力を覚えないように求める入力欄か。</summary>
     public bool Private { get; set; }
 
+    /// <summary>フォーカスのある入力欄の名前・クラス名 (UI Automation)。</summary>
+    public ImeElement? Element { get; set; }
+
     /// <summary>英数 (直接入力) か。変えると、入力メニューで選んだときと同じく変換中の文字を確定する。</summary>
     public bool Direct
     {
@@ -89,7 +92,7 @@ internal sealed class TestSession : IImeEnvironment
         var output = _host.Handle(e with
         {
             Instance = "test",
-            Field = new ImeField { Before = before, After = after, Composing = IsComposing, App = AppName ?? (CodeInput ? "Code.exe" : null), Traits = traits },
+            Field = new ImeField { Before = before, After = after, Composing = IsComposing, App = AppName ?? (CodeInput ? "Code.exe" : null), Element = Element, Traits = traits },
         });
         State = output.State;
         _last = output.Result;

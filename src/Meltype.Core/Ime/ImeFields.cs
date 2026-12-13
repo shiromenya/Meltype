@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Meltype Contributors
 
 using Meltype.Config;
+using Meltype.Conversion;
 
 namespace Meltype.Ime;
 
@@ -65,4 +66,90 @@ internal static class ImeFields
     public static bool AnnouncesFocus(ImeEvent e) => e is ImeEvent.WithCaret { Caret.FocusEntered: true } && !ShellApps.Contains(e.Field?.App ?? "");
 
     internal static readonly HashSet<string> ShellApps = new(StringComparer.Ordinal) { "gnome-shell" };
+
+    // ふりがな・フリガナ欄のラベルとして妥当な長さの上限 (長い説明文・自由記述欄への誤爆を防ぐ)
+    private const int MaxFuriganaLabelLength = 20;
+
+    private static readonly string[] FuriganaExcludedTerms =
+    [
+        "漢字", "検索", "サーチ", "コメント", "メッセージ", "備考", "住所", "メール", "パスワード",
+        "url", "URL", "。", "ありません", "ません", "ではない", "について", "ください", "感想", "テスト", "別", "次", "下",
+    ];
+
+    private static readonly string[] HalfWidthKatakanaHints = ["半角カタカナ", "半角カナ", "ﾊﾝｶｸｶﾀｶﾅ", "ﾊﾝｶｸｶﾅ"];
+
+    private static readonly string[] FullWidthKatakanaHints =
+    [
+        "全角カタカナ", "全角カナ", "カタカナ", "ｶﾀｶﾅ", "(カナ)", "（カナ）", "[カナ]", "【カナ】",
+    ];
+
+    private static readonly string[] HiraganaHints =
+    [
+        "全角ひらがな", "全角かな", "ひらがな", "(かな)", "（かな）", "[かな]", "【かな】",
+    ];
+
+    private static readonly HashSet<string> ExactKatakanaLabels = new(StringComparer.Ordinal)
+    {
+        "セイ", "メイ", "カナ", "セイ・メイ", "セイ メイ", "セイ　メイ",
+        "カナ氏名", "氏名カナ", "お名前カナ", "名前カナ", "カナ姓", "カナ名", "姓カナ", "名カナ",
+    };
+
+    private static readonly HashSet<string> ExactHiraganaLabels = new(StringComparer.Ordinal)
+    {
+        "せい", "めい", "かな", "せい・めい", "せい めい", "せい　めい",
+        "かな氏名", "氏名かな", "お名前かな", "名前かな", "かな姓", "かな名", "姓かな", "名かな",
+    };
+
+    /// <summary>
+    /// 入力欄のラベル (<see cref="ImeElement.Name"/>) がふりがな・フリガナ欄であれば、初期の変換モード
+    /// (ひらがな・全角カタカナ・半角カタカナ) を返す。該当しなければ null。
+    /// 「ふりがな（カタカナ）」「フリガナ（ひらがな）」のように見出しと文字種指定が混在するフォームでは、文字種指定を優先する。
+    /// </summary>
+    internal static DisplayMode? FuriganaMode(ImeField? field)
+    {
+        if (field?.Element?.Name is not { Length: > 0 } raw) return null;
+        if (IsPassword(field) || IsTerminal(field) ||
+            field.Traits.Contains(ImeTrait.Email) || field.Traits.Contains(ImeTrait.Numeric) || field.Traits.Contains(ImeTrait.NonText))
+            return null;
+
+        var label = raw.Trim();
+        if (label.Length == 0 || label.Length > MaxFuriganaLabelLength) return null;
+        foreach (var excluded in FuriganaExcludedTerms)
+        {
+            if (label.Contains(excluded, StringComparison.Ordinal)) return null;
+        }
+
+        // 1. 明示的な文字種指定を最優先 (例: ふりがな（カタカナ） → カタカナ、フリガナ（ひらがな） → ひらがな)
+        foreach (var hint in HalfWidthKatakanaHints)
+            if (label.Contains(hint, StringComparison.Ordinal)) return DisplayMode.HalfWidthKatakana;
+        foreach (var hint in FullWidthKatakanaHints)
+            if (label.Contains(hint, StringComparison.Ordinal)) return DisplayMode.Katakana;
+        foreach (var hint in HiraganaHints)
+            if (label.Contains(hint, StringComparison.Ordinal)) return DisplayMode.Hiragana;
+
+        // 2. 必須マーク・記号を除いた見出し語で判定
+        var normalized = NormalizeFuriganaLabel(label);
+        if (normalized.Length == 0) return null;
+        if (normalized.Contains("フリガナ", StringComparison.Ordinal) || normalized.Contains("ﾌﾘｶﾞﾅ", StringComparison.Ordinal) ||
+            ExactKatakanaLabels.Contains(normalized))
+            return DisplayMode.Katakana;
+        if (normalized.Contains("ふりがな", StringComparison.Ordinal) || ExactHiraganaLabels.Contains(normalized))
+            return DisplayMode.Hiragana;
+
+        return null;
+    }
+
+    private static string NormalizeFuriganaLabel(string label)
+    {
+        var s = label
+            .Replace("（必須）", "", StringComparison.Ordinal)
+            .Replace("(必須)", "", StringComparison.Ordinal)
+            .Replace("【必須】", "", StringComparison.Ordinal)
+            .Replace("[必須]", "", StringComparison.Ordinal)
+            .Replace("必須", "", StringComparison.Ordinal)
+            .Replace("（任意）", "", StringComparison.Ordinal)
+            .Replace("(任意)", "", StringComparison.Ordinal)
+            .Replace("任意", "", StringComparison.Ordinal);
+        return s.Trim(' ', '\t', '　', '*', '＊', '※', ':', '：', '(', ')', '（', '）', '[', ']', '【', '】');
+    }
 }

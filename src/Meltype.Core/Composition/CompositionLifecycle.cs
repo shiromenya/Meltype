@@ -129,11 +129,13 @@ internal static class CompositionLifecycle
         {
             Text = new CompositionTextState
             {
-                // 設定「英字を主に入力」: 判定せず、打った英字のまま見せる (issue #839)
-                Mode = env.Settings.EnglishFirstInput && !kana ? DisplayMode.HalfWidthAlphanumeric : DisplayMode.Auto,
+                // ふりがな欄では指定の文字種 (ひらがな・カタカナ等) で始め、ライブ変換を抑止する。
+                // 通常欄は設定「英字を主に入力」に従って開始する (issue #839)
+                Mode = env.InitialMode ?? (env.Settings.EnglishFirstInput && !kana ? DisplayMode.HalfWidthAlphanumeric : DisplayMode.Auto),
                 Options = new InputOptions(kana, env.Settings.EnglishMentions, env.SlashAtStart, symbols, OpenQuotes.Before(env.Context().PrecedingText, symbols)),
             },
-            Learning = LearningRecord.Of(env.PrivateField || privateInput),
+            // ふりがな欄の自動かな・カタカナ確定は、通常欄の変換学習や予測履歴を汚さないよう学習しない
+            Learning = LearningRecord.Of(env.PrivateField || privateInput || env.InitialMode is not null),
             Reconversion = reconversion,
             SelectionAtStart = env.Selection is { Length: > 0 } selected ? selected : null,
         };

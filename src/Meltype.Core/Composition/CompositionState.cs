@@ -35,6 +35,9 @@ internal sealed record CompositionEnv(CompositionDetector Detector, ConversionSe
     /// <summary>入力を覚えないように求める入力欄か。その欄で扱った未確定入力は、欄を離れて確定しても学習しない (<see cref="CompositionInput.Private"/>)。</summary>
     public bool PrivateField { get; init; }
 
+    /// <summary>ふりがな・フリガナ欄などで、入力開始時に自動で当てる表示モード (ひらがな・カタカナ・半角カタカナ)。通常欄は null。</summary>
+    public DisplayMode? InitialMode { get; init; }
+
     /// <summary>Space・確定の応答を待つ時間。TSF の DLL の応答期限 (800ms) より短くする。</summary>
     internal static readonly TimeSpan InputBudget = TimeSpan.FromMilliseconds(400);
 
