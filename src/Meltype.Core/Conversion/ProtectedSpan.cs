@@ -27,6 +27,57 @@ internal readonly record struct ProtectedSpan(int Start, int Length, ProtectedKi
 }
 
 /// <summary>
+/// 入力開始時のキャレット直前にあった URL・パス・メールアドレスのトークン。
+/// Always が true (直前が区切り記号終わり、または語の中央編集) ならどの追記文字も繋げて保護区間を判定し、
+/// false なら構造を延ばす記号 (/ \ ? # &amp; =) で打ち始めたときだけ繋げる (確定済み URL の直後の日本語・句点を壊さない)。
+/// </summary>
+internal readonly record struct ProtectedPrefix(string Text, bool Always)
+{
+    public static readonly ProtectedPrefix None = new("", false);
+
+    public bool IsEmpty => string.IsNullOrEmpty(Text);
+
+    public static bool IsContinuationKind(ProtectedKind kind) =>
+        kind is ProtectedKind.Url or ProtectedKind.WindowsPath or ProtectedKind.PosixPath or ProtectedKind.Email;
+
+    public static ProtectedPrefix Of(string? before, string? after)
+    {
+        if (string.IsNullOrEmpty(before)) return None;
+        var token = TrailingToken(before);
+        // 単独の "/" の後ろは「A / B」などの区切りになり得るため、2 文字以上の構造だけを対象にする
+        if (token.Length < 2 || !CanContinueProtected(token)) return None;
+        var always = EndsWithDelimiter(token) || (after is { Length: > 0 } && IsContinuationChar(after[0]));
+        return new(token, always);
+    }
+
+    public bool AppliesTo(string raw) =>
+        !IsEmpty && raw.Length > 0 && (Always || IsExtensionOpener(raw[0]));
+
+    private static string TrailingToken(string before)
+    {
+        var start = before.Length;
+        while (start > 0 && IsTokenChar(before[start - 1])) start--;
+        return before[start..];
+    }
+
+    private static bool CanContinueProtected(string token) =>
+        ProtectedSpanScanner.Scan(token + "a") is [var span] &&
+        span.Start == 0 && span.End == token.Length + 1 && IsContinuationKind(span.Kind);
+
+    private static bool EndsWithDelimiter(string token) =>
+        token[^1] is '/' or '\\' or '?' or '&' or '=' or '#' or '@' or '.';
+
+    // 日本語の句読点 (. ,) と衝突しない、URL・パスを後ろへ延ばす記号だけを対象にする
+    private static bool IsExtensionOpener(char c) => c is '/' or '\\' or '?' or '#' or '&' or '=';
+
+    private static bool IsContinuationChar(char c) =>
+        char.IsAsciiLetterOrDigit(c) || c is '/' or '\\' or '.' or '-' or '_' or '~' or '?' or '&' or '=' or '#';
+
+    private static bool IsTokenChar(char c) =>
+        c is > ' ' and < '\x7F' && c is not ('"' or '\'' or '<' or '>' or '(' or ')' or '[' or ']' or '{' or '}');
+}
+
+/// <summary>
 /// 未確定の原文から、技術的な文字列 (メンション・URL・メール・パス・絵文字コード) の区間を見つける。
 /// 「ネットワーク上で妥当か」ではなく「構造の強い開始条件を満たすか」だけを見る (妥当性の検証ではない)。
 /// 初期実装は読みやすい線形スキャン。

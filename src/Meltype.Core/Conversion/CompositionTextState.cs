@@ -121,9 +121,9 @@ internal sealed record CompositionTextState
 /// SlashAtStart は打ち始めの / を中黒 (・) にするか (文章の入力欄で打ち始めた。入力の間は変えないので、BackSpace で原文を打ち直しても同じ結果になる)。
 /// Symbols は設定「記号の形」。OpenQuotes は入力を始めたときにキャレットの前で開いたままの引用符。
 /// </summary>
-internal sealed record InputOptions(bool KanaInput, bool EnglishMentions, bool SlashAtStart, SymbolStyle Symbols, OpenQuotes OpenQuotes)
+internal sealed record InputOptions(bool KanaInput, bool EnglishMentions, bool SlashAtStart, SymbolStyle Symbols, OpenQuotes OpenQuotes, ProtectedPrefix ProtectedPrefix = default)
 {
-    public static readonly InputOptions Default = new(false, true, false, SymbolStyle.Auto, OpenQuotes.None);
+    public static readonly InputOptions Default = new(false, true, false, SymbolStyle.Auto, OpenQuotes.None, ProtectedPrefix.None);
 }
 
 /// <summary>

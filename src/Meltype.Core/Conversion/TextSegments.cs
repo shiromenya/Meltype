@@ -223,16 +223,32 @@ internal static class TextSegments
 
     /// <summary>今の原文の保護区間 (原文が変わったら再計算する)。</summary>
     public static IReadOnlyList<ProtectedSpan> ProtectedSpans(this TypedText text) =>
-        ProtectedSpans(text.KanaInput, text.Raw, text.Units is [{ Kana: "・", Raw: "/" }, ..], text.EnglishMentions);
+        ProtectedSpans(text.KanaInput, text.Raw, text.Units is [{ Kana: "・", Raw: "/" }, ..], text.EnglishMentions, text.State.Options.ProtectedPrefix);
 
     /// <summary>打った文字 raw の保護区間。slashAtStart なら、先頭の / は打ち始めの / を ・ にしたもの。</summary>
-    public static IReadOnlyList<ProtectedSpan> ProtectedSpans(bool kanaInput, string raw, bool slashAtStart, bool englishMentions)
+    public static IReadOnlyList<ProtectedSpan> ProtectedSpans(bool kanaInput, string raw, bool slashAtStart, bool englishMentions, ProtectedPrefix protectedPrefix = default)
     {
         // かな入力では "@" は濁点などのキーで、ローマ字の原文とは意味が違う。保護判定はローマ字入力だけにする。
         if (kanaInput) return [];
+        if (!slashAtStart && protectedPrefix.AppliesTo(raw)) return ContinuedProtectedSpans(protectedPrefix.Text, raw, englishMentions);
         // 打ち始めの / を ・ にしたときは、続けて打った文字と合わせて / から始まるパス (/kyou) にしない。
         var spans = slashAtStart ? ProtectedSpanScanner.Scan(raw[1..]).Select(s => s with { Start = s.Start + 1 }).ToList() : ProtectedSpanScanner.Scan(raw);
         return englishMentions ? spans : spans.Where(s => s.Kind != ProtectedKind.Mention).ToList();
+    }
+
+    private static List<ProtectedSpan> ContinuedProtectedSpans(string prefix, string raw, bool englishMentions)
+    {
+        var prefixLength = prefix.Length;
+        var continued = new List<ProtectedSpan>();
+        foreach (var span in ProtectedSpanScanner.Scan(prefix + raw))
+        {
+            if (span.End <= prefixLength) continue;
+            if (!englishMentions && span.Kind == ProtectedKind.Mention) continue;
+            if (span.Start < prefixLength && !ProtectedPrefix.IsContinuationKind(span.Kind)) continue;
+            var start = Math.Max(0, span.Start - prefixLength);
+            continued.Add(new ProtectedSpan(start, span.End - prefixLength - start, span.Kind));
+        }
+        return continued;
     }
 
     /// <summary>原文全体が 1 つの保護区間か (自動変換・幅変換・誤字補正の対象外)。</summary>
