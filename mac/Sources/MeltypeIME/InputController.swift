@@ -61,14 +61,15 @@ final class MeltypeInputController: IMKInputController, ModeServiceTarget {
     private func send(_ type: String, client: IMKTextInput?, _ fields: [String: Any] = [:], keyEvent: NSEvent? = nil) -> ImeOutput? {
         var event: [String: Any] = ["version": 1, "type": type, "instance": "mac"]
         let app = client?.bundleIdentifier()
-        if let app, Self.isPasswordInput(app: app) {
+        let inspection = app.map { Self.inspectInput(app: $0) }
+        if inspection?.isPassword == true {
             // 未確定入力の取消に必要な属性だけを送り、打鍵の内容や周辺文字列は Core に渡さない。
             // 打鍵は、今の状態だけを受け取る出来事 (StateRequested) にする。
             event["field"] = ["traits": ["Password"]]
             if keyEvent != nil { event["type"] = "StateRequested" }
         } else {
             if let client {
-                event["field"] = field(of: client, app: app)
+                event["field"] = field(of: client, app: app, elementName: inspection?.elementName)
             }
             if let keyEvent { event["key"] = key(of: keyEvent) }
         }
@@ -82,17 +83,31 @@ final class MeltypeInputController: IMKInputController, ModeServiceTarget {
         return output
     }
 
-    private static func isPasswordInput(app: String) -> Bool {
+    private struct FocusedFieldInfo {
+        let isSecure: Bool?
+        let elementName: String?
+    }
+
+    private struct InputInspection {
+        let isPassword: Bool
+        let elementName: String?
+    }
+
+    private static func inspectInput(app: String) -> InputInspection {
         // SecurityAgent では通常自動で入るユーザー名も含めて通す。
-        if authenticationApps.contains(app) { return true }
-        guard let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier == app else { return false }
+        if authenticationApps.contains(app) { return InputInspection(isPassword: true, elementName: nil) }
+        guard let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier == app else {
+            return InputInspection(isPassword: false, elementName: nil)
+        }
         let secureEventInput = IsSecureEventInputEnabled()
         let usingABC = secureEventInput && ModeServices.currentInputSourceID() == "com.apple.keylayout.ABC"
         // 同じ入力欄でも password と通常テキストを切り替えられるため、打鍵ごとに読み直す。
-        let secureField = AXIsProcessTrusted() ? focusedFieldIsSecure(front.processIdentifier) : nil
+        let focused = AXIsProcessTrusted() ? inspectFocusedField(front.processIdentifier) : nil
+        let secureField = focused?.isSecure
         let secureInputOwnedByApp = secureField == nil && secureEventInput && safariApps.contains(app) &&
             secureInputOwner() == front.processIdentifier
-        return protectsInput(app: app, secureField: secureField, secureInputOwnedByApp: secureInputOwnedByApp, usingABC: usingABC)
+        let isPassword = protectsInput(app: app, secureField: secureField, secureInputOwnedByApp: secureInputOwnedByApp, usingABC: usingABC)
+        return InputInspection(isPassword: isPassword, elementName: isPassword ? nil : focused?.elementName)
     }
 
     private static func secureInputOwner() -> pid_t? {
@@ -108,7 +123,7 @@ final class MeltypeInputController: IMKInputController, ModeServiceTarget {
         return secureInputOwnedByApp && safariApps.contains(app)
     }
 
-    private static func focusedFieldIsSecure(_ pid: pid_t) -> Bool? {
+    private static func inspectFocusedField(_ pid: pid_t) -> FocusedFieldInfo? {
         let application = AXUIElementCreateApplication(pid)
         // 応答しないアプリからの取得で打鍵を長く止めない。
         AXUIElementSetMessagingTimeout(application, 0.02)
@@ -117,22 +132,50 @@ final class MeltypeInputController: IMKInputController, ModeServiceTarget {
               let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         let field = value as! AXUIElement
         AXUIElementSetMessagingTimeout(field, 0.02)
+        let isSecure: Bool?
         var subrole: CFTypeRef?
         let result = AXUIElementCopyAttributeValue(field, kAXSubroleAttribute as CFString, &subrole)
         if result == .success, let name = subrole as? String {
-            return name == kAXSecureTextFieldSubrole
+            isSecure = name == kAXSecureTextFieldSubrole
+        } else if result == .noValue || result == .attributeUnsupported {
+            var role: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(field, kAXRoleAttribute as CFString, &role) == .success,
+                  let role = role as? String else { return nil }
+            isSecure = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role) ? false : nil
+        } else {
+            return nil
         }
-        guard result == .noValue || result == .attributeUnsupported else { return nil }
-        var role: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(field, kAXRoleAttribute as CFString, &role) == .success,
-              let role = role as? String else { return nil }
-        return [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role) ? false : nil
+        // パスワード欄の可能性がある要素からはラベルを読まない。通常テキスト欄と確認できたときだけ読む。
+        let elementName = isSecure == false ? focusedElementName(field) : nil
+        return FocusedFieldInfo(isSecure: isSecure, elementName: elementName)
+    }
+
+    private static func focusedElementName(_ element: AXUIElement) -> String? {
+        for attribute in [kAXDescriptionAttribute as CFString, kAXTitleAttribute as CFString, "AXPlaceholderValue" as CFString] {
+            if let text = axStringAttribute(element, attribute) { return text }
+        }
+        var titleElementValue: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXTitleUIElementAttribute as CFString, &titleElementValue) == .success,
+              let titleElementValue, CFGetTypeID(titleElementValue) == AXUIElementGetTypeID() else { return nil }
+        let titleElement = titleElementValue as! AXUIElement
+        AXUIElementSetMessagingTimeout(titleElement, 0.02)
+        return axStringAttribute(titleElement, kAXValueAttribute as CFString) ??
+            axStringAttribute(titleElement, kAXTitleAttribute as CFString)
+    }
+
+    private static func axStringAttribute(_ element: AXUIElement, _ attribute: CFString) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute, &value) == .success,
+              let text = value as? String else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     /// 入力欄の事実 (ImeField)。キャレットの前後は、変換中なら変換中の文字の前後
-    private func field(of client: IMKTextInput, app: String?) -> [String: Any] {
+    private func field(of client: IMKTextInput, app: String?, elementName: String?) -> [String: Any] {
         var field: [String: Any] = ["composing": hasMarkedText]
         if let app { field["app"] = app }
+        if let elementName { field["element"] = ["name": elementName, "className": ""] }
         let marked = client.markedRange()
         let anchor = marked.location != NSNotFound && marked.length > 0 ? marked : client.selectedRange()
         guard anchor.location != NSNotFound else {

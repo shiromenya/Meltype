@@ -236,7 +236,7 @@ public enum ImeTrait
     ImeContext,
 }
 
-/// <summary>UI Automation で調べたフォーカスのある要素 (Windows)。</summary>
+/// <summary>フォーカスのある要素 (Windows の UI Automation・macOS の Accessibility)。</summary>
 public sealed record ImeElement(string Name, string ClassName);
 
 public sealed record ImeField

@@ -116,7 +116,7 @@ text-input-v3 の `enable` はフォーカスのある入力欄が変わるた�
 | M2 入力ソースを切り替える | `TISSelectInputSource` | TIS | 入力ソースの切り替え | |
 | M3 使える入力ソースを制限する | `NSTextInputContext.allowedInputSourceLocales` (`NSAllRomanInputSourcesLocaleIdentifier` を指定できる) | AppKit | 未確認 | |
 | M4 使える入力ソースを ASCII に限る・Secure Event Input | `TSMSetDocumentProperty` の `kTSMDocumentEnabledInputSourcesPropertyTag` に `TISCreateASCIICapableInputSourceList()` を設定する。パスワードの欄では `EnableSecureEventInput` と組にする | TSM。有効な入力ソースが 1 つだけなら自動で選ばれる (`TextServices.h`) | 入力ソースの切り替え (`kTISNotifySelectedKeyboardInputSourceChanged`)。ASCII の入力ソースが複数あるときに何が起きるかは文書に無く、未確認。Secure Event Input はシステム全体の状態 (`IsSecureEventInputEnabled`・`CGSessionCopyCurrentDictionary` の `kCGSSessionSecureInputPID`)。ほかのアプリの TSM document のプロパティを読む手段は見つからない | 打鍵ごとに `IsSecureEventInputEnabled` と今の入力ソースが ABC かを読み、パスワードの欄としてキーを通す (#1932) |
-| M5 Accessibility のフォーカス | アプリが AX の focused element・role・subrole を出す | Accessibility。フォーカスの移動は `AXObserver` の `kAXFocusedUIElementChangedNotification` (アプリの pid ごとに登録する。AX の信頼が要る) | フォーカスのある要素の role (`AXTextField`・`AXTextArea` など)・subrole (`AXSecureTextField`) | 打鍵ごとに `kAXFocusedUIElementAttribute` の subrole・role を読み、パスワードの欄を判定する。フォーカスの移動の通知は使わない |
+| M5 Accessibility のフォーカス | アプリが AX の focused element・role・subrole・ラベル (`AXDescription`・`AXTitle`・`AXPlaceholderValue`・`AXTitleUIElement`) を出す | Accessibility。フォーカスの移動は `AXObserver` の `kAXFocusedUIElementChangedNotification` (アプリの pid ごとに登録する。AX の信頼が要る) | フォーカスのある要素の role (`AXTextField`・`AXTextArea` など)・subrole (`AXSecureTextField`)・ラベル名 | 打鍵ごとに `kAXFocusedUIElementAttribute` の subrole・role を読み、パスワードの欄を判定する。通常の入力欄と確認できたときはラベル名も読んで `Element.Name` として送る。フォーカスの移動の通知は使わない |
 
 | クライアント | 経路 | 根拠 |
 | --- | --- | --- |
