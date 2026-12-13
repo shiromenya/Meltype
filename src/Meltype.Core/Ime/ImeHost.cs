@@ -126,14 +126,12 @@ public sealed class ImeHost
             var active = ImeFields.IsActive(_environment, current, e.Field);
             // フロントは変換中なのに入力の続きが無い (つなぎ直した): 新しく始めると変換中の文字を消したり置き換えたりするので受け持たない
             // (フロントは変換中の文字をそのまま確定し、キーをアプリに通す)
-            if (!active || e is not (ImeEvent.KeyPressed or ImeEvent.ModeToggleRequested or ImeEvent.JapaneseModeSelected or ImeEvent.AlphanumericModeSelected) ||
+            var createsOnFocus = e is ImeEvent.WithCaret { Caret.FocusEntered: true } && ImeFields.IsAlphanumericField(e.Field) && e.ImeOpen != false;
+            if (!active || (!createsOnFocus && e is not (ImeEvent.KeyPressed or ImeEvent.ModeToggleRequested or ImeEvent.JapaneseModeSelected or ImeEvent.AlphanumericModeSelected)) ||
                 e.Field?.Composing == true || _sessions.Count >= MaxSessions)
             {
                 // 入力欄に入ったら、前にその入力欄で切り替えたモードにする (切り替えたのは、キーでセッションを作ってから)
-                var initialMode = e is ImeEvent.WithCaret { Caret.FocusEntered: true } && active
-                    ? InputModes.LearnedMode(env, e.Field) ?? (ImeFields.IsAlphanumericField(e.Field) ? false : (bool?)null)
-                    : null;
-                var open = initialMode ?? e.ImeOpen ?? true;
+                var open = e is ImeEvent.WithCaret { Caret.FocusEntered: true } && active && InputModes.LearnedMode(env, e.Field) is { } learned ? learned : e.ImeOpen ?? true;
                 return new(ImeStates.InitialState(active, open, current.ForApp(e.Field?.App), ImeFields.IsGame(current, e.Field), ImeFields.AnnouncesFocus(e), NextRev()), Pass);
             }
             session = ImeSession.Create(env);

@@ -81,12 +81,12 @@ internal static class ImeFields
     [
         "メールアドレス", "ﾒｰﾙｱﾄﾞﾚｽ", "e-mail", "email", "mail address",
         "webサイト", "ウェブサイト", "ホームページ",
-        "郵便番号", "電話番号", "携帯番号", "fax番号", "phone", "zip code", "postal code",
+        "郵便番号", "電話番号", "携帯番号", "fax番号", "telephone", "zip code", "postal code",
         "ユーザーid", "ユーザid", "ログインid", "会員id", "アカウントid", "user id", "login id", "username", "user name",
     ];
 
-    // 短い ASCII 語は前後が ASCII 英字でないこと (単語境界) を要求し、hotel・tell・curly 等への誤爆を防ぐ
-    private static readonly string[] AlphanumericWordBoundaryTerms = ["url", "tel"];
+    // 短い ASCII 語は前後が ASCII 英字でないこと (単語境界) を要求し、hotel・tell・curly・iPhone 等への誤爆を防ぐ
+    private static readonly string[] AlphanumericWordBoundaryTerms = ["url", "tel", "phone"];
 
     /// <summary>
     /// 入力欄のラベル (<see cref="ImeElement.Name"/>) がメールアドレス・URL・電話番号・郵便番号・ログイン ID などの

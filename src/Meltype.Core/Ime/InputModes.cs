@@ -29,12 +29,7 @@ internal static class InputModes
     {
         state.FreshFocus = true;
         if (!switches || ImeSession.IsComposing(state)) return;
-        if (LearnedMode(env, state.Field) is { } learned)
-        {
-            state.AutoDirectRestore = false;
-            if (learned != ShowsJapanese(state, before, env.App)) Switch(state, env, learned, before, toggle: false);
-            return;
-        }
+        // 要素名による英数欄はアプリ・クラス名単位の学習より具体的なので優先する (手動切替はいつでも可能)
         if (ImeFields.IsAlphanumericField(state.Field))
         {
             if (ShowsJapanese(state, before, env.App))
@@ -42,6 +37,12 @@ internal static class InputModes
                 state.AutoDirectRestore = true;
                 Switch(state, env, false, before, toggle: false);
             }
+            return;
+        }
+        if (LearnedMode(env, state.Field) is { } learned)
+        {
+            state.AutoDirectRestore = false;
+            if (learned != ShowsJapanese(state, before, env.App)) Switch(state, env, learned, before, toggle: false);
             return;
         }
         if (state.AutoDirectRestore)

@@ -32,6 +32,7 @@ public static class AlphanumericFieldTests
     [InlineData("TEL")]
     [InlineData("ご自宅TEL")]
     [InlineData("Phone number")]
+    [InlineData("Telephone")]
     [InlineData("Zip code")]
     [InlineData("ユーザーID")]
     [InlineData("ユーザーＩＤ")]
@@ -58,6 +59,9 @@ public static class AlphanumericFieldTests
     [InlineData("Hotel")]
     [InlineData("Tell us more")]
     [InlineData("Curly braces")]
+    [InlineData("iPhone")]
+    [InlineData("smartphone")]
+    [InlineData("microphone")]
     [InlineData("メールアドレスを入力してください（半角英数字32文字以内で入力してください）")]
     public static void IsAlphanumericField_ExcludesNonAlphanumericLabels(string label)
     {
@@ -81,10 +85,31 @@ public static class AlphanumericFieldTests
     }
 
     [Fact]
-    public static void InitialFocusIntoEmailBeforeAnyKey_StartsInAlphanumeric()
+    public static void InitialFocusIntoEmailBeforeAnyKey_StartsInAlphanumericAndRestoresJapanese()
     {
         var session = NewSession();
         session.Element = new("メールアドレス", "EmailBox");
+        session.Send(new ImeEvent.CaretMoved(new ImeCaret { Moved = true, FocusEntered = true }));
+        Assert.Equal(ImeLanguageMode.Alphanumeric, session.State.LanguageMode);
+
+        // 起動直後の初回フォーカスからでも、次の通常欄へ移れば自動で日本語へ戻る
+        session.Element = new("ご住所", "AddressBox");
+        session.Send(new ImeEvent.CaretMoved(new ImeCaret { Moved = true, FocusEntered = true }));
+        Assert.Equal(ImeLanguageMode.Japanese, session.State.LanguageMode);
+    }
+
+    [Fact]
+    public static void AlphanumericField_OverridesSharedClassLearnedJapaneseMode()
+    {
+        var session = NewSession();
+        // ブラウザで同じクラス名 ("") に日本語モードが学習されている状態を作る
+        session.Element = new("お名前", "");
+        session.Direct = true;
+        session.Send(new ImeEvent.CaretMoved(new ImeCaret { Moved = true, FocusEntered = true }));
+        session.Direct = false; // FreshFocus 中の手動切替で msedge.exe\t => true を学習
+
+        // 同じクラス名でも、明確なメールアドレス欄なら自動英数が優先される
+        session.Element = new("メールアドレス", "");
         session.Send(new ImeEvent.CaretMoved(new ImeCaret { Moved = true, FocusEntered = true }));
         Assert.Equal(ImeLanguageMode.Alphanumeric, session.State.LanguageMode);
     }
