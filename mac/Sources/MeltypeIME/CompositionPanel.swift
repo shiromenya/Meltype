@@ -150,6 +150,122 @@ private final class CandidateRowView: NSTableRowView {
     }
 }
 
+/// 候補パネルの背面に敷く背景画像と、テーマ背景色の半透明オーバーレイ。
+private final class CompositionBackgroundView: NSView {
+    var image: NSImage? {
+        didSet {
+            if image !== oldValue { needsDisplay = true }
+        }
+    }
+
+    var dimPercent: Int = 60 {
+        didSet {
+            if dimPercent != oldValue { needsDisplay = true }
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let image, image.size.width > 0, image.size.height > 0,
+              bounds.width > 0, bounds.height > 0 else { return }
+        let imageAspect = image.size.width / image.size.height
+        let targetAspect = bounds.width / bounds.height
+        let src: NSRect
+        if imageAspect > targetAspect {
+            let srcWidth = image.size.height * targetAspect
+            src = NSRect(x: (image.size.width - srcWidth) / 2, y: 0, width: srcWidth, height: image.size.height)
+        } else {
+            let srcHeight = image.size.width / targetAspect
+            src = NSRect(x: 0, y: (image.size.height - srcHeight) / 2, width: image.size.width, height: srcHeight)
+        }
+        image.draw(in: bounds, from: src, operation: .sourceOver, fraction: 1.0)
+        let alpha = CGFloat(min(max(dimPercent, 20), 90)) / 100.0
+        NSColor.windowBackgroundColor.withAlphaComponent(alpha).setFill()
+        NSBezierPath.fill(bounds)
+    }
+}
+
+/// データフォルダーの config.json と背景画像を更新時刻・サイズでキャッシュする。
+private final class CompositionBackgroundStore {
+    private struct FileStamp: Equatable {
+        let modified: Date?
+        let size: UInt64
+    }
+
+    private var configStamp: FileStamp?
+    private var fileName: String = ""
+    private var dimPercent: Int = 60
+    private var imageStamp: FileStamp?
+    private var cachedImageName: String = ""
+    private var cachedImage: NSImage?
+
+    func current() -> (image: NSImage?, dimPercent: Int) {
+        guard let directory = NativeCore.shared.dataDirectory else { return (nil, 60) }
+        let dirURL = URL(fileURLWithPath: directory)
+        let configURL = dirURL.appendingPathComponent("config.json")
+        if let stamp = fileStamp(at: configURL) {
+            if stamp != configStamp {
+                configStamp = stamp
+                loadConfig(from: configURL)
+            }
+        } else {
+            configStamp = nil
+            fileName = ""
+            dimPercent = 60
+        }
+
+        guard let safeName = sanitizedFileName(fileName) else {
+            cachedImage = nil
+            cachedImageName = ""
+            imageStamp = nil
+            return (nil, dimPercent)
+        }
+
+        let imageURL = dirURL.appendingPathComponent(safeName)
+        guard let stamp = fileStamp(at: imageURL) else {
+            cachedImage = nil
+            cachedImageName = ""
+            imageStamp = nil
+            return (nil, dimPercent)
+        }
+        if safeName != cachedImageName || stamp != imageStamp {
+            cachedImageName = safeName
+            imageStamp = stamp
+            cachedImage = (try? Data(contentsOf: imageURL)).flatMap { NSImage(data: $0) }
+        }
+        return (cachedImage, dimPercent)
+    }
+
+    private func loadConfig(from url: URL) {
+        guard let data = try? Data(contentsOf: url),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            fileName = ""
+            dimPercent = 60
+            return
+        }
+        fileName = (object["CompositionBackgroundImage"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if let dim = object["CompositionBackgroundDim"] as? Int {
+            dimPercent = min(max(dim, 20), 90)
+        } else {
+            dimPercent = 60
+        }
+    }
+
+    private func sanitizedFileName(_ name: String) -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != ".", trimmed != "..",
+              !trimmed.contains("/"), !trimmed.contains("\\"),
+              URL(fileURLWithPath: trimmed).lastPathComponent == trimmed else { return nil }
+        return trimmed
+    }
+
+    private func fileStamp(at url: URL) -> FileStamp? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
+        let modified = attrs[.modificationDate] as? Date
+        let size = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+        return FileStamp(modified: modified, size: size)
+    }
+}
+
 /// Core が返した一覧と案内を、入力先のフォーカスを保ったまま表示する。
 final class CompositionPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     private static let padding: CGFloat = 8
@@ -171,6 +287,8 @@ final class CompositionPanel: NSObject, NSTableViewDataSource, NSTableViewDelega
 
     private let window = NonactivatingCompositionWindow(contentRect: .zero,
         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    private let backgroundView = CompositionBackgroundView()
+    private let backgroundStore = CompositionBackgroundStore()
     private let scroll = CandidateScrollView()
     private let table = CandidateTable()
     private let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("candidate"))
@@ -272,7 +390,8 @@ final class CompositionPanel: NSObject, NSTableViewDataSource, NSTableViewDelega
         table.target = self
         table.action = #selector(candidateClicked(_:))
 
-        window.contentView?.subviews = [guideLabel, scroll, positionLabel, meaningLabel]
+        backgroundView.isHidden = true
+        window.contentView?.subviews = [backgroundView, guideLabel, scroll, positionLabel, meaningLabel]
     }
 
     func show(guide: String, list: CandidateList?, converting: Bool, clause: Int, placement: CompositionPanelPlacement,
@@ -412,6 +531,12 @@ final class CompositionPanel: NSObject, NSTableViewDataSource, NSTableViewDelega
             view.frame = NSRect(x: padding, y: edge, width: width, height: viewHeight)
             edge += content.placement.above ? viewHeight + spacing : -spacing
         }
+
+        let bg = backgroundStore.current()
+        backgroundView.image = bg.image
+        backgroundView.dimPercent = bg.dimPercent
+        backgroundView.isHidden = bg.image == nil
+        backgroundView.frame = NSRect(origin: .zero, size: frame.size)
 
         guideLabel.toolTip = content.guide
         meaningLabel.toolTip = meaning

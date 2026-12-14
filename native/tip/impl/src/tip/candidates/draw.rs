@@ -182,3 +182,119 @@ pub(super) fn work_area(anchor: &RECT) -> RECT {
 pub(super) fn win_rect(rect: Rect) -> RECT {
     RECT { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }
 }
+
+/// 候補ウィンドウの背景画像キャッシュ (レンダーターゲットに紐づく ID2D1Bitmap)。
+/// 読み込みに失敗した場合もファイル変更まで再試行しない。
+pub(super) struct BackgroundCache {
+    path: Wide,
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    bitmap: Option<ID2D1Bitmap>,
+}
+
+impl BackgroundCache {
+    pub(super) fn ensure<'a>(slot: &'a mut Option<Self>, target: &ID2D1RenderTarget, path: Option<&Wide>) -> Option<&'a ID2D1Bitmap> {
+        let Some(path) = path.filter(|p| !p.is_empty()) else {
+            *slot = None;
+            return None;
+        };
+        let os_path = std::path::PathBuf::from(std::ffi::OsString::from_wide(path.as_slice()));
+        let Ok(meta) = std::fs::metadata(&os_path) else {
+            *slot = None;
+            return None;
+        };
+        let modified = meta.modified().ok();
+        let len = meta.len();
+        let unchanged = slot.as_ref().is_some_and(|c| c.path == *path && c.modified == modified && c.len == len);
+        if !unchanged {
+            let bitmap = load_background_bitmap(target, &os_path);
+            *slot = Some(Self { path: path.clone(), modified, len, bitmap });
+        }
+        slot.as_ref().and_then(|c| c.bitmap.as_ref())
+    }
+}
+
+use std::os::windows::ffi::OsStringExt;
+
+fn load_background_bitmap(target: &ID2D1RenderTarget, path: &std::path::Path) -> Option<ID2D1Bitmap> {
+    use windows::Win32::Graphics::Imaging::{
+        CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom,
+        WICDecodeMetadataCacheOnDemand,
+    };
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+
+    // ファイルを開きっぱなしにして設定画面からの上書き・削除を妨げないよう、メモリに読んでから WIC へ渡す
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    unsafe {
+        let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let stream = factory.CreateStream().ok()?;
+        stream.InitializeFromMemory(&bytes).ok()?;
+        let decoder = factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?;
+        let frame = decoder.GetFrame(0).ok()?;
+        let converter = factory.CreateFormatConverter().ok()?;
+        converter.Initialize(&frame, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).ok()?;
+        target.CreateBitmapFromWicBitmap(&converter, None).ok()
+    }
+}
+
+/// 画像を枠に余白なく敷き詰める (AspectFill / 中央トリミング) ためのソース矩形。
+pub(super) fn aspect_fill_source_rect(img_w: f32, img_h: f32, dst_w: f32, dst_h: f32) -> D2D_RECT_F {
+    if img_w <= 0.0 || img_h <= 0.0 || dst_w <= 0.0 || dst_h <= 0.0 {
+        return rect_f(0.0, 0.0, img_w.max(0.0), img_h.max(0.0));
+    }
+    let img_aspect = img_w / img_h;
+    let dst_aspect = dst_w / dst_h;
+    if img_aspect > dst_aspect {
+        let src_w = img_h * dst_aspect;
+        let x = (img_w - src_w) / 2.0;
+        rect_f(x, 0.0, x + src_w, img_h)
+    } else {
+        let src_h = img_w / dst_aspect;
+        let y = (img_h - src_h) / 2.0;
+        rect_f(0.0, y, img_w, y + src_h)
+    }
+}
+
+/// 背景画像 (AspectFill) とテーマ背景色の半透明オーバーレイを描く。
+pub(super) fn draw_background(target: &ID2D1RenderTarget, rect: D2D_RECT_F, bitmap: &ID2D1Bitmap, overlay: D2D1_COLOR_F, dim_percent: u32) {
+    let dst_w = rect.right - rect.left;
+    let dst_h = rect.bottom - rect.top;
+    if dst_w <= 0.0 || dst_h <= 0.0 {
+        return;
+    }
+    let size = unsafe { bitmap.GetSize() };
+    let src = aspect_fill_source_rect(size.width, size.height, dst_w, dst_h);
+    unsafe {
+        target.DrawBitmap(bitmap, Some(&rect), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, Some(&src));
+    }
+    let alpha = (dim_percent.clamp(20, 90) as f32) / 100.0;
+    fill(target, rect, D2D1_COLOR_F { a: alpha, ..overlay });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aspect_fill_crops_horizontally_when_image_is_wider() {
+        // 400x200 (2:1) の画像を 100x100 (1:1) へ → 中央の 200x200 を切り出す
+        let src = aspect_fill_source_rect(400.0, 200.0, 100.0, 100.0);
+        assert!((src.left - 100.0).abs() < 0.01);
+        assert!((src.right - 300.0).abs() < 0.01);
+        assert!((src.top - 0.0).abs() < 0.01);
+        assert!((src.bottom - 200.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn aspect_fill_crops_vertically_when_image_is_taller() {
+        // 200x400 (1:2) の画像を 100x100 (1:1) へ → 中央の 200x200 を切り出す
+        let src = aspect_fill_source_rect(200.0, 400.0, 100.0, 100.0);
+        assert!((src.left - 0.0).abs() < 0.01);
+        assert!((src.right - 200.0).abs() < 0.01);
+        assert!((src.top - 100.0).abs() < 0.01);
+        assert!((src.bottom - 300.0).abs() < 0.01);
+    }
+}

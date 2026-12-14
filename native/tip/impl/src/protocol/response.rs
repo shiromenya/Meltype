@@ -116,11 +116,15 @@ pub struct View {
     pub hint: Wide,
     pub spelling_suggestion: Option<Wide>,
     pub typed_keys: Option<Wide>,
-    /// Meltype.exe の設定「候補の文字の大きさ」「候補のフォント」。TipServer が Meltype IME への応答にだけ足す
+    /// Meltype.exe の設定「候補の文字の大きさ」「候補のフォント」「背景画像」。TipServer が Meltype IME への応答にだけ足す
     #[serde(default)]
     pub candidate_scale_percent: Option<u32>,
     #[serde(default)]
     pub candidate_font: Option<Wide>,
+    #[serde(default)]
+    pub candidate_background_image: Option<Wide>,
+    #[serde(default)]
+    pub candidate_background_dim: Option<u32>,
     pub candidates: Option<Candidates>,
 }
 

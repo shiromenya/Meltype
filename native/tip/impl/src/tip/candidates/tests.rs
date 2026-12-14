@@ -67,6 +67,8 @@ fn view(selected: usize) -> CandidateView {
         // 9 行が画面に収まらない大きさの文字
         font_scale: 8.0,
         font_family: None,
+        background_image: None,
+        background_dim: 60,
         numbered: false,
         typed: Wide::default(),
         hint: Wide::default(),

@@ -364,6 +364,8 @@ fn candidate_view(view: &View) -> CandidateView {
         meaning_delay_ms: list.map_or(0, |l| l.meaning_delay_ms),
         font_scale: view.candidate_scale_percent.map_or(1.0, |p| p as f32 / 100.0),
         font_family: view.candidate_font.clone().filter(|f| !f.is_empty()),
+        background_image: view.candidate_background_image.clone().filter(|p| !p.is_empty()),
+        background_dim: view.candidate_background_dim.unwrap_or(60).clamp(20, 90),
         numbered: list.is_some_and(|l| l.numbered),
         typed: view.typed_keys.clone().unwrap_or_default(),
         hint: view.hint.clone(),

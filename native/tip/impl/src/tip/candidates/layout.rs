@@ -97,12 +97,16 @@ impl Layout {
         (row < self.rows()).then_some(self.first() + row)
     }
 
-    pub(super) fn paint(&self, target: &ID2D1RenderTarget) {
+    pub(super) fn paint(&self, target: &ID2D1RenderTarget, background: Option<&ID2D1Bitmap>) {
         let p = Palette::current();
         let candidate = format(CANDIDATE_FONT_SIZE * self.view.font_scale, self.view.font_family.as_ref());
         let note = format(SMALL_FONT_SIZE * self.view.font_scale, self.view.font_family.as_ref());
         let width = self.width;
         unsafe { target.Clear(Some(&p.background)) };
+        if let Some(bitmap) = background {
+            let bounds = rect_f(0.0, 0.0, width, self.height());
+            draw_background(target, bounds, bitmap, p.background, self.view.background_dim);
+        }
         let mut y = PADDING;
         if !self.view.typed.is_empty() {
             // 打ったキー (設定「打ったキーを表示」): 打ち間違いに気づけるように、小さく出す

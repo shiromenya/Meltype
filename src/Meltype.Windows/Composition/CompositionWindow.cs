@@ -53,6 +53,124 @@ internal sealed class CompositionWindow : PopupForm
     }
 
 
+    private Bitmap? _backgroundBitmap;
+    private string? _backgroundPath;
+    private long _backgroundWriteTicks;
+    private long _backgroundLength;
+    private int _backgroundDim = Config.Settings.DefaultCompositionBackgroundDim;
+
+    /// <summary>
+    /// 変換ボックスの背景画像と重ね色の濃さ (20〜90%)。ファイルの更新時刻・サイズが変わったときだけ読み直す。
+    /// 読めない・ファイルが無いときは背景画像なしで単色にフォールバックする。ファイルはロックしない。
+    /// </summary>
+    public void SetBackgroundImage(string? path, int dimPercent)
+    {
+        dimPercent = Math.Clamp(dimPercent, Config.Settings.CompositionBackgroundDimMin, Config.Settings.CompositionBackgroundDimMax);
+        var dimChanged = dimPercent != _backgroundDim;
+        _backgroundDim = dimPercent;
+
+        if (string.IsNullOrEmpty(path))
+        {
+            if (ClearBackgroundImage() || dimChanged) Invalidate();
+            return;
+        }
+
+        long writeTicks;
+        long length;
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists)
+            {
+                if (ClearBackgroundImage() || dimChanged) Invalidate();
+                return;
+            }
+            writeTicks = info.LastWriteTimeUtc.Ticks;
+            length = info.Length;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            if (ClearBackgroundImage() || dimChanged) Invalidate();
+            return;
+        }
+
+        if (string.Equals(_backgroundPath, path, StringComparison.OrdinalIgnoreCase)
+            && _backgroundWriteTicks == writeTicks
+            && _backgroundLength == length)
+        {
+            if (dimChanged && _backgroundBitmap is not null) Invalidate();
+            return;
+        }
+
+        _backgroundPath = path;
+        _backgroundWriteTicks = writeTicks;
+        _backgroundLength = length;
+        _backgroundBitmap?.Dispose();
+        _backgroundBitmap = TryLoadBitmap(path);
+        Invalidate();
+    }
+
+    private bool ClearBackgroundImage()
+    {
+        var had = _backgroundBitmap is not null || _backgroundPath is not null;
+        _backgroundBitmap?.Dispose();
+        _backgroundBitmap = null;
+        _backgroundPath = null;
+        _backgroundWriteTicks = 0;
+        _backgroundLength = 0;
+        return had;
+    }
+
+    private static Bitmap? TryLoadBitmap(string path)
+    {
+        try
+        {
+            var bytes = File.ReadAllBytes(path);
+            using var stream = new MemoryStream(bytes);
+            using var decoded = new Bitmap(stream);
+            // MemoryStream に依存せずディスクもロックしないメモリコピーを作る
+            return new Bitmap(decoded);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or System.Runtime.InteropServices.ExternalException)
+        {
+            Diagnostics.Log.Warn($"変換ボックスの背景画像を読み込めませんでした: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>画像を枠に余白なく敷き詰める (AspectFill / 中央トリミング) ためのソース矩形。</summary>
+    internal static RectangleF ComputeAspectFillSourceRect(float imageWidth, float imageHeight, float targetWidth, float targetHeight)
+    {
+        if (imageWidth <= 0 || imageHeight <= 0 || targetWidth <= 0 || targetHeight <= 0)
+            return new RectangleF(0, 0, Math.Max(0, imageWidth), Math.Max(0, imageHeight));
+        var imageAspect = imageWidth / imageHeight;
+        var targetAspect = targetWidth / targetHeight;
+        if (imageAspect > targetAspect)
+        {
+            var srcWidth = imageHeight * targetAspect;
+            return new RectangleF((imageWidth - srcWidth) / 2f, 0, srcWidth, imageHeight);
+        }
+        var srcHeight = imageWidth / targetAspect;
+        return new RectangleF(0, (imageHeight - srcHeight) / 2f, imageWidth, srcHeight);
+    }
+
+    private void DrawBackgroundImage(Graphics g)
+    {
+        if (_backgroundBitmap is not { } bitmap || Width <= 0 || Height <= 0) return;
+        var dest = new RectangleF(0, 0, Width, Height);
+        var src = ComputeAspectFillSourceRect(bitmap.Width, bitmap.Height, Width, Height);
+        var prevInterpolation = g.InterpolationMode;
+        var prevOffset = g.PixelOffsetMode;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.PixelOffsetMode = PixelOffsetMode.Half;
+        g.DrawImage(bitmap, dest, src, GraphicsUnit.Pixel);
+        g.InterpolationMode = prevInterpolation;
+        g.PixelOffsetMode = prevOffset;
+        var alpha = Math.Clamp((int)Math.Round(_backgroundDim * 255.0 / 100.0), 0, 255);
+        using var overlay = new SolidBrush(Color.FromArgb(alpha, Background));
+        g.FillRectangle(overlay, 0, 0, Width, Height);
+    }
+
     /// <summary>
     /// Windows の「既定のアプリ モード」がライトか (HKCU\...\Themes\Personalize の AppsUseLightTheme)。読めなければ null。
     /// </summary>
@@ -333,6 +451,7 @@ internal sealed class CompositionWindow : PopupForm
         if (view is null) return;
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
+        DrawBackgroundImage(g);
 
         var y = 8;
         // 変換ボックスの幅には上限があるので、入りきらない入力行は、選択中の文節の終わりかカーソルが見えるように左へずらす (#2249)
@@ -531,6 +650,7 @@ internal sealed class CompositionWindow : PopupForm
             _candidateFont.Dispose();
             _hintFont.Dispose();
             _color.Dispose();
+            _backgroundBitmap?.Dispose();
             _meaningTimer.Dispose();
             _meaningPopup?.Dispose();
         }

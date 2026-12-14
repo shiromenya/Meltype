@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Meltype Contributors
 
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Meltype.Config;
 
 namespace Meltype.SettingsApp;
@@ -133,5 +135,187 @@ internal static class CustomEditors
             });
         }
         return new Editor(cells, Wide: true);
+    }
+
+    private const int MaxBackgroundImageEdge = 640;
+
+    /// <summary>
+    /// 変換ボックスの背景画像: PNG/JPEG/WebP を選んで長辺 640px 以下に縮小し、
+    /// データフォルダーに composition-bg.png として保存する。ファイルはロックしない。
+    /// </summary>
+    public static Editor BackgroundImage(EditorContext context)
+    {
+        var previewImage = new Image { Stretch = Stretch.UniformToFill };
+        var placeholder = new TextBlock
+        {
+            Text = "未設定",
+            FontSize = 11,
+            Foreground = Brushes.Gray,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var preview = new Border
+        {
+            Width = 96,
+            Height = 54,
+            CornerRadius = new(4),
+            ClipToBounds = true,
+            BorderThickness = new(1),
+            BorderBrush = Brushes.Gray,
+            Child = new Grid { Children = { placeholder, previewImage } },
+        };
+        var choose = new Button { Content = "画像を選ぶ…" };
+        var clear = new Button { Content = "クリア" };
+        var message = Pages.Message();
+        Bitmap? loaded = null;
+
+        void SetBitmap(Bitmap? next)
+        {
+            var previous = loaded;
+            loaded = next;
+            previewImage.Source = next;
+            placeholder.IsVisible = next is null;
+            previous?.Dispose();
+        }
+
+        void Refresh(string? fileName)
+        {
+            var path = AppPaths.ResolveCompositionBackgroundPath(fileName);
+            clear.IsEnabled = !string.IsNullOrEmpty(fileName);
+            if (path is null || !File.Exists(path))
+            {
+                SetBitmap(null);
+                return;
+            }
+            try
+            {
+                using var stream = new MemoryStream(File.ReadAllBytes(path));
+                SetBitmap(new Bitmap(stream));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+            {
+                SetBitmap(null);
+                Pages.Show(message, $"画像を読み込めませんでした: {ex.Message}", error: true);
+            }
+        }
+
+        choose.Click += async (_, _) =>
+        {
+            Pages.Show(message, "");
+            try
+            {
+                var bytes = await Pages.OpenFile(context.Owner, "変換ボックスの背景画像を選ぶ", "画像", ["*.png", "*.jpg", "*.jpeg", "*.webp"]);
+                if (bytes is null) return;
+                SaveScaledBackgroundImage(bytes, AppPaths.CompositionBackgroundFile);
+                context.Set(AppPaths.CompositionBackgroundFileName);
+                Refresh(AppPaths.CompositionBackgroundFileName);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+            {
+                Pages.Show(message, $"画像を保存できませんでした: {ex.Message}", error: true);
+            }
+        };
+
+        clear.Click += (_, _) =>
+        {
+            Pages.Show(message, "");
+            try
+            {
+                if (File.Exists(AppPaths.CompositionBackgroundFile)) File.Delete(AppPaths.CompositionBackgroundFile);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // ファイルが消せなくても設定は OFF に戻す
+                Pages.Show(message, $"画像ファイルを削除できませんでした: {ex.Message}", error: true);
+            }
+            context.Set("");
+            Refresh("");
+        };
+
+        Refresh((string?)context.Value);
+
+        var panel = new StackPanel
+        {
+            Spacing = 4,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Children =
+            {
+                new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 8,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Children = { preview, choose, clear },
+                },
+                message,
+            },
+        };
+        panel.DetachedFromVisualTree += (_, _) => SetBitmap(null);
+        return new Editor(panel);
+    }
+
+    private static void SaveScaledBackgroundImage(byte[] bytes, string destination)
+    {
+        using var input = new MemoryStream(bytes);
+        using var source = new Bitmap(input);
+        var (w, h) = (source.PixelSize.Width, source.PixelSize.Height);
+        if (w <= 0 || h <= 0) throw new InvalidOperationException("画像の大きさが不正です。");
+        var maxEdge = Math.Max(w, h);
+        Bitmap? scaled = null;
+        try
+        {
+            var output = source;
+            if (maxEdge > MaxBackgroundImageEdge)
+            {
+                var ratio = (double)MaxBackgroundImageEdge / maxEdge;
+                var targetWidth = Math.Max(1, (int)Math.Round(w * ratio));
+                var targetHeight = Math.Max(1, (int)Math.Round(h * ratio));
+                scaled = source.CreateScaledBitmap(new PixelSize(targetWidth, targetHeight), BitmapInterpolationMode.HighQuality);
+                output = scaled;
+            }
+            if (Path.GetDirectoryName(destination) is { Length: > 0 } dir) Directory.CreateDirectory(dir);
+            var temp = destination + ".tmp";
+            output.Save(temp, PngBitmapEncoderOptions.Default);
+            File.Move(temp, destination, overwrite: true);
+        }
+        finally
+        {
+            scaled?.Dispose();
+        }
+    }
+
+    /// <summary>背景画像の上に重ねるテーマ背景色の濃さ (20〜90%、5% 刻み)。</summary>
+    public static Editor BackgroundDim(EditorContext context)
+    {
+        var current = Math.Clamp((int)(context.Value ?? Settings.DefaultCompositionBackgroundDim),
+            Settings.CompositionBackgroundDimMin, Settings.CompositionBackgroundDimMax);
+        var label = new TextBlock { Text = $"{current}%", Width = 42, VerticalAlignment = VerticalAlignment.Center };
+        var slider = new Slider
+        {
+            Minimum = Settings.CompositionBackgroundDimMin,
+            Maximum = Settings.CompositionBackgroundDimMax,
+            Value = current,
+            TickFrequency = 5,
+            IsSnapToTickEnabled = true,
+            Width = 150,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var saved = current;
+        slider.PropertyChanged += (_, e) =>
+        {
+            if (e.Property != Slider.ValueProperty) return;
+            var value = Math.Clamp((int)Math.Round(slider.Value), Settings.CompositionBackgroundDimMin, Settings.CompositionBackgroundDimMax);
+            label.Text = $"{value}%";
+            if (value == saved) return;
+            saved = value;
+            context.Set(value);
+        };
+        return new Editor(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { slider, label },
+        });
     }
 }

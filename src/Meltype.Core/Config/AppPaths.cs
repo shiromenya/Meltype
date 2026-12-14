@@ -75,6 +75,25 @@ public static class AppPaths
     /// <summary>ユーザー辞書のファイル名 (データフォルダの中)。</summary>
     public const string UserDictionaryFileName = "userdict.txt";
 
+    /// <summary>変換ボックスの背景画像のファイル名 (データフォルダの中)。</summary>
+    public const string CompositionBackgroundFileName = "composition-bg.png";
+
+    /// <summary>変換ボックスの背景画像の保存先。</summary>
+    public static string CompositionBackgroundFile => Path.Combine(DataDirectory, CompositionBackgroundFileName);
+
+    /// <summary>
+    /// 設定値からデータフォルダー内の背景画像のパスを解決する。
+    /// 空やフォルダー区切り・相対パス移動を含む値は拒否して null を返す。
+    /// </summary>
+    public static string? ResolveCompositionBackgroundPath(string? fileName)
+    {
+        var trimmed = fileName?.Trim();
+        if (string.IsNullOrEmpty(trimmed)) return null;
+        if (trimmed is "." or ".." || trimmed.IndexOfAny(['/', '\\']) >= 0 || Path.GetFileName(trimmed) != trimmed)
+            return null;
+        return Path.Combine(DataDirectory, trimmed);
+    }
+
     public static string LogFile => Path.Combine(DataDirectory, "meltype.log");
     /// <summary>落ちたときの例外 (ファイルへのログが OFF でも書く)。</summary>
     public static string CrashLogFile => Path.Combine(DataDirectory, "crash.log");

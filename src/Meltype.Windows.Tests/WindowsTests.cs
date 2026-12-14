@@ -651,4 +651,43 @@ public static class WindowsTests
             Assert.True(found, name);
         }
     }
+
+    [StaFact]
+    public static void CompositionWindow_BackgroundImage_DrawsWithDimAndDoesNotLockFile()
+    {
+        // AspectFill 計算: 横長 400x200 を 100x100 へ中央トリミング
+        var wideSrc = CompositionWindow.ComputeAspectFillSourceRect(400, 200, 100, 100);
+        Assert.True(Math.Abs(wideSrc.X - 100f) < 0.01f && Math.Abs(wideSrc.Width - 200f) < 0.01f, "横長画像は左右を均等にトリミング");
+        var tallSrc = CompositionWindow.ComputeAspectFillSourceRect(200, 400, 100, 100);
+        Assert.True(Math.Abs(tallSrc.Y - 100f) < 0.01f && Math.Abs(tallSrc.Height - 200f) < 0.01f, "縦長画像は上下を均等にトリミング");
+
+        var tempFile = Path.Combine(Path.GetTempPath(), $"meltype-bg-test-{Guid.NewGuid():N}.png");
+        try
+        {
+            using (var solid = new Bitmap(32, 32))
+            using (var g = Graphics.FromImage(solid))
+            {
+                g.Clear(Color.FromArgb(255, 0, 0));
+                solid.Save(tempFile, System.Drawing.Imaging.ImageFormat.Png);
+            }
+
+            using var window = new CompositionWindow();
+            window.SetAppearance(light: false, opacity: 1.0);
+            window.SetBackgroundImage(tempFile, dimPercent: 50);
+            // メモリコピーで読み込むため、表示中でも元ファイルを削除できる
+            File.Delete(tempFile);
+            Assert.True(!File.Exists(tempFile), "読み込み後に画像ファイルをロックしない");
+
+            window.ShowView(new CompositionView("あ", [], -1, false, ""), new Point(-5000, -5000));
+            using var rendered = new Bitmap(window.Width, window.Height);
+            window.DrawToBitmap(rendered, new Rectangle(0, 0, window.Width, window.Height));
+            var corner = rendered.GetPixel(2, 2);
+            // 赤 (255,0,0) にダーク背景 (32,34,40) を 50% 重ねると R がおよそ 143 になる
+            Assert.True(corner.R > 100 && corner.R > corner.B + 60, $"背景画像とオーバーレイが合成される (実測: {corner})");
+        }
+        finally
+        {
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
 }

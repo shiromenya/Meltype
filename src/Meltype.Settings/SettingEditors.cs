@@ -38,6 +38,8 @@ internal static class SettingEditors
         [nameof(Settings.ModeIndicatorTextColor)] = context => CustomEditors.Color(context),
         [nameof(Settings.CompositionCustomBackColor)] = context => CustomEditors.Color(context, customTheme: true),
         [nameof(Settings.CompositionCustomTextColor)] = context => CustomEditors.Color(context, customTheme: true),
+        [nameof(Settings.CompositionBackgroundImage)] = CustomEditors.BackgroundImage,
+        [nameof(Settings.CompositionBackgroundDim)] = CustomEditors.BackgroundDim,
         [nameof(Settings.AppRules)] = AppRuleEditors.Rules,
         [nameof(Settings.AppKinds)] = AppRuleEditors.Kinds,
         [nameof(Settings.ToggleShortcuts)] = ShortcutEditors.ToggleShortcuts,

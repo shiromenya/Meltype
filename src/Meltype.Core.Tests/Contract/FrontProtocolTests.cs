@@ -32,7 +32,7 @@ public static class FrontProtocolTests
             // 入力モードと、左右の Alt (フックで見る) は Meltype.exe (TipServer) が使う。要求と応答は 1 本のパイプで同期に 1 往復するので、古い状態 (revision) は届かない
             Unused: ["version", "modeIndicatorMs", "insertByPaste", "keyReleases", "altKeys", "revision"],
             // Meltype.exe (TipServer) が足す応答: スムーズカーソルの有効状態。候補の見た目は Windows の設定を使うため、ほかのフロント向けの JSON には含まれない
-            Others: ["smoothCaret", "candidateScalePercent", "candidateFont"]),
+            Others: ["smoothCaret", "candidateScalePercent", "candidateFont", "candidateBackgroundImage", "candidateBackgroundDim"]),
         new("fcitx5", "linux/fcitx5/meltype.cpp", source => source, new(["get", "str", "flag", "integer", "strings"]),
             Unused: ["version", "handlesInput", "imeOpen", "printableAscii", "printableAsciiExcept", "kanaKeys", "shortcuts", "vk", "modifiers",
                 "ctrlKeysWhileComposing", "revision", "currentWord", "insertByPaste", "keyReleases", "colors"],
@@ -88,11 +88,14 @@ public static class FrontProtocolTests
     {
         var view = new CompositionView("x", ["x", "y"], 0, true, "h", ["x"], 0);
         var output = new ImeOutput(new ImeState { Capture = new ImeCapture() }, new SessionResult(true, [], view));
-        var candidate = JsonElement.Parse(output.ToJson(160, "Yu Gothic UI")).GetProperty("result").GetProperty("view");
+        var candidate = JsonElement.Parse(output.ToJson(160, "Yu Gothic UI", @"C:\data\composition-bg.png", 55)).GetProperty("result").GetProperty("view");
         Assert.Equal(160, candidate.GetProperty("candidateScalePercent").GetInt32());
         Assert.Equal("Yu Gothic UI", candidate.GetProperty("candidateFont").GetString());
+        Assert.Equal(@"C:\data\composition-bg.png", candidate.GetProperty("candidateBackgroundImage").GetString());
+        Assert.Equal(55, candidate.GetProperty("candidateBackgroundDim").GetInt32());
         var standard = JsonElement.Parse(output.ToJson()).GetProperty("result").GetProperty("view");
         Assert.True(!standard.TryGetProperty("candidateFont", out _), "他のフロントに Windows のフォントを送らない");
+        Assert.True(!standard.TryGetProperty("candidateBackgroundImage", out _), "他のフロントに Windows の背景画像を送らない");
     }
 
     [Fact]

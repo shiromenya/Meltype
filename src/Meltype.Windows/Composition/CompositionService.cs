@@ -16,10 +16,11 @@ namespace Meltype.Composition;
 /// </summary>
 internal sealed class CompositionService : IDisposable
 {
-    internal (int ScalePercent, string Font) TipCandidateAppearance()
+    internal (int ScalePercent, string Font, string? BackgroundPath, int BackgroundDim) TipCandidateAppearance()
     {
         var settings = _settings();
-        return (FixedScalePercent(settings.CompositionSize), settings.CompositionFont);
+        return (FixedScalePercent(settings.CompositionSize), settings.CompositionFont,
+            settings.CompositionBackgroundPath, settings.CompositionBackgroundDim);
     }
 
     private static int FixedScalePercent(Config.CompositionSize size) => size switch
@@ -434,6 +435,7 @@ internal sealed class CompositionService : IDisposable
         var settings = _settings();
         _window.SetAppearance(settings.CompositionIsLight(CompositionWindow.WindowsUsesLightTheme()), settings.CompositionOpacityValue,
             settings.CompositionCustomColors() is var ((br, bg, bb), (tr, tg, tb)) ? (Color.FromArgb(br, bg, bb), Color.FromArgb(tr, tg, tb)) : null);
+        _window.SetBackgroundImage(settings.CompositionBackgroundPath, settings.CompositionBackgroundDim);
         // 出すモニターの拡大率に合わせる (入力位置のモニター。分からなければ変換ボックスを置く位置のモニター)
         var monitorScale = MonitorScale(caret?.Location ?? FindAnchor(caret, caretSearched: true));
         _window.SetMonitorScale(monitorScale);

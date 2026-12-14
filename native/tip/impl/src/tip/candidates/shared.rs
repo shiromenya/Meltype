@@ -80,7 +80,7 @@ impl Shared {
             Some(hwnd) => hwnd,
             None => {
                 let Some(hwnd) = self.create_window(CLASS) else { return };
-                self.state.borrow_mut().list = Some(Window { hwnd, target: None });
+                self.state.borrow_mut().list = Some(Window { hwnd, target: None, background: None });
                 hwnd
             }
         };
@@ -112,6 +112,7 @@ impl Shared {
                 let mut state = self.state.borrow_mut();
                 if let Some(list) = &mut state.list {
                     list.target = None;
+                    list.background = None;
                 }
                 if let Some(layout) = &mut state.layout {
                     layout.scale = scale;
@@ -203,7 +204,7 @@ impl Shared {
             Some(hwnd) => hwnd,
             None => {
                 let Some(hwnd) = self.create_window(MEANING_CLASS) else { return };
-                self.state.borrow_mut().meaning = Some(Window { hwnd, target: None });
+                self.state.borrow_mut().meaning = Some(Window { hwnd, target: None, background: None });
                 hwnd
             }
         };
@@ -285,12 +286,17 @@ impl Shared {
             };
             unsafe { target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE) };
             window.target = Some(target);
+            window.background = None;
         }
         let Some(target) = &window.target else { return };
         let Ok(render) = target.cast::<ID2D1RenderTarget>() else { return };
+        let background = match pane {
+            Pane::List => BackgroundCache::ensure(&mut window.background, &render, layout.view.background_image.as_ref()),
+            Pane::Meaning => None,
+        };
         unsafe { render.BeginDraw() };
         match pane {
-            Pane::List => layout.paint(&render),
+            Pane::List => layout.paint(&render, background),
             Pane::Meaning => {
                 let p = Palette::current();
                 let mut client = RECT::default();
@@ -304,6 +310,7 @@ impl Shared {
         // D2DERR_RECREATE_TARGET (表示のデバイスが変わった): 次に描くときに作り直す
         if unsafe { render.EndDraw(None, None) }.is_err() {
             window.target = None;
+            window.background = None;
         }
     }
 

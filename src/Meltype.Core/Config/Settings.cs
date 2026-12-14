@@ -484,6 +484,21 @@ public sealed class Settings
     [Category("表示"), DisplayName("変換ボックスの不透明度"), Platforms(Platform.Windows)]
     public CompositionOpacity CompositionOpacity { get; set; } = CompositionOpacity.Opaque;
 
+    /// <summary>背景画像の重ね色 (%) の最小値。</summary>
+    public const int CompositionBackgroundDimMin = 20;
+    /// <summary>背景画像の重ね色 (%) の最大値。</summary>
+    public const int CompositionBackgroundDimMax = 90;
+    /// <summary>背景画像の重ね色 (%) の既定値。</summary>
+    public const int DefaultCompositionBackgroundDim = 60;
+
+    [Category("表示"), DisplayName("変換ボックスの背景画像"), Platforms(Platform.Windows | Platform.Mac),
+     Description("選んだ画像を長辺 640px 以下に縮小してデータフォルダーに保存します (PNG・JPEG・WebP)。")]
+    public string CompositionBackgroundImage { get; set; } = "";
+
+    [Category("表示"), DisplayName("背景画像の重ね色 (%)"), Platforms(Platform.Windows | Platform.Mac),
+     Description("背景画像の上にテーマの背景色を重ねる濃さ (20〜90%)。大きくすると文字が読みやすくなります。")]
+    public int CompositionBackgroundDim { get; set; } = DefaultCompositionBackgroundDim;
+
     [Category("表示"), DisplayName("打ったキーを表示"), Platforms(Platform.Windows)]
     public TypedKeysStyle TypedKeys { get; set; } = TypedKeysStyle.Keys;
 
@@ -609,6 +624,10 @@ public sealed class Settings
         CompositionOpacity.Percent70 => 0.7,
         _ => 1.0,
     };
+
+    /// <summary>変換ボックスの背景画像のフルパス (未設定または不正な値なら null)。</summary>
+    [Browsable(false), JsonIgnore]
+    public string? CompositionBackgroundPath => AppPaths.ResolveCompositionBackgroundPath(CompositionBackgroundImage);
 
     /// <summary>config.json の形式のバージョン。古い既定値を持つ設定ファイルを移行するのに使う。</summary>
     [Browsable(false)]
@@ -1036,6 +1055,10 @@ public sealed class Settings
         if (!Enum.IsDefined(RomajiLayout)) RomajiLayout = RomajiLayout.Qwerty;
         if (!Enum.IsDefined(RomajiTable)) RomajiTable = RomajiTable.Standard;
         if (!Enum.IsDefined(KeyCount)) KeyCount = KeyCountMode.Off;
+        CompositionBackgroundImage = AppPaths.ResolveCompositionBackgroundPath(CompositionBackgroundImage) is not null
+            ? CompositionBackgroundImage.Trim()
+            : "";
+        CompositionBackgroundDim = Math.Clamp(CompositionBackgroundDim, CompositionBackgroundDimMin, CompositionBackgroundDimMax);
         AppRules ??= [];
         AppKinds ??= [];
         // 手で書いた config.json の、選べない記号の形は Meltype が決める形にする

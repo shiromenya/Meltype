@@ -590,8 +590,8 @@ internal sealed class TipServer : IDisposable
             var caret = e is ImeEvent.KeyPressed ? null : request.Caret;
             _composition.NotifyImeCaret(request.Thread, caret, isInput, focusEntered);
         }
-        var (scalePercent, font) = _composition.TipCandidateAppearance();
-        var json = output.ToJson(scalePercent, font);
+        var (scalePercent, font, backgroundPath, backgroundDim) = _composition.TipCandidateAppearance();
+        var json = output.ToJson(scalePercent, font, backgroundPath, backgroundDim);
         if (output.State.HandlesInput && _composition.UsesSmoothCaret)
             json = "{\"smoothCaret\":true," + json[1..];
         return json;

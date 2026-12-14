@@ -34,9 +34,10 @@ public sealed record SessionResult(bool Consumed, IReadOnlyList<TextEdit> Commit
     /// 項目を足したら、各フロントが読むか使わないかを FrontProtocolTests で決める。
     /// 確定し直す (Commits の DeleteBefore が 1 以上) なら、消す文字 (Expect。ImeSession がキャレットの前と照合済み) を removeBefore で渡す。
     /// </summary>
-    public string ToJson() => ToJson(null, null);
+    public string ToJson() => ToJson(null, null, null, null);
 
-    internal string ToJson(int? candidateScalePercent, string? candidateFont)
+    internal string ToJson(int? candidateScalePercent, string? candidateFont,
+        string? candidateBackgroundImage = null, int? candidateBackgroundDim = null)
     {
         var builder = new StringBuilder();
         builder.Append("{\"consumed\":").Append(Consumed ? "true" : "false").Append(",\"commits\":[");
@@ -79,6 +80,10 @@ public sealed record SessionResult(bool Consumed, IReadOnlyList<TextEdit> Commit
             builder.Append(",\"candidateScalePercent\":").Append(percent);
             builder.Append(",\"candidateFont\":");
             AppendNullable(builder, candidateFont);
+            builder.Append(",\"candidateBackgroundImage\":");
+            AppendNullable(builder, candidateBackgroundImage);
+            if (candidateBackgroundDim is { } dim)
+                builder.Append(",\"candidateBackgroundDim\":").Append(dim);
         }
         builder.Append(",\"candidates\":");
         var predictions = ListsPredictions(view) == true;

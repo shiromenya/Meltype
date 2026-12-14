@@ -29,9 +29,9 @@ use windows::Win32::Foundation::{COLORREF, E_FAIL, E_INVALIDARG, E_NOTIMPL, HWND
 const WM_MOUSELEAVE: u32 = 0x02A3;
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D_SIZE_U, D2D1_COLOR_F};
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_FACTORY_TYPE_MULTI_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES,
-    D2D1_RENDER_TARGET_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1Factory, ID2D1HwndRenderTarget,
-    ID2D1RenderTarget,
+    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_FACTORY_TYPE_MULTI_THREADED,
+    D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory,
+    ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
@@ -105,6 +105,10 @@ pub struct CandidateView {
     pub font_scale: f32,
     /// None ならシステムの既定のフォント
     pub font_family: Option<Wide>,
+    /// 背景画像のパス (None なら単色背景)
+    pub background_image: Option<Wide>,
+    /// 背景画像の上に重ねるテーマ背景色の濃さ (20〜90%)
+    pub background_dim: u32,
     /// 番号を出すか (数字キーで選べる一覧)
     pub numbered: bool,
     /// 打ったキー (ローマ字)
@@ -199,6 +203,7 @@ enum Pane {
 struct Window {
     hwnd: HWND,
     target: Option<ID2D1HwndRenderTarget>,
+    background: Option<BackgroundCache>,
 }
 
 pub struct CandidateWindow(Rc<Shared>);

@@ -390,4 +390,33 @@ public static class SettingsJsonTests
         File.Delete(config);
         Assert.True(AppState.Load(statePath, config) is { WelcomeShown: false, TsfIntroduced: false }, "初めて起動したときは既定値");
     }
+
+    [Fact]
+    public static void CompositionBackground_NormalizesFileNameAndDim()
+    {
+        var settings = new Settings();
+        Assert.Equal("", settings.CompositionBackgroundImage);
+        Assert.Equal(Settings.DefaultCompositionBackgroundDim, settings.CompositionBackgroundDim);
+        Assert.True(settings.CompositionBackgroundPath is null, "未設定なら null");
+
+        settings.CompositionBackgroundImage = "composition-bg.png";
+        settings.CompositionBackgroundDim = 10;
+        settings.Normalize();
+        Assert.Equal("composition-bg.png", settings.CompositionBackgroundImage);
+        Assert.Equal(Settings.CompositionBackgroundDimMin, settings.CompositionBackgroundDim);
+        Assert.Equal(AppPaths.CompositionBackgroundFile, settings.CompositionBackgroundPath);
+
+        settings.CompositionBackgroundDim = 120;
+        settings.Normalize();
+        Assert.Equal(Settings.CompositionBackgroundDimMax, settings.CompositionBackgroundDim);
+
+        // パストラバーサルや絶対パスは拒否して空にする
+        foreach (var bad in new[] { "../secret.png", @"sub\bg.png", "/etc/passwd", @"C:\bg.png", ".." })
+        {
+            settings.CompositionBackgroundImage = bad;
+            settings.Normalize();
+            Assert.Equal("", settings.CompositionBackgroundImage, $"不正なパスは拒否: {bad}");
+            Assert.True(settings.CompositionBackgroundPath is null, $"不正なパスは解決しない: {bad}");
+        }
+    }
 }
